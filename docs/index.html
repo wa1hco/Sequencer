@@ -1,0 +1,1604 @@
+<!doctype html>
+<!--
+  SPDX-License-Identifier: GPL-3.0-or-later
+  Sequencer setup page. Talks to the board over USB serial with the Web Serial
+  API (Chrome or Edge). No build step. Published firmware is loaded from
+  docs/firmware/manifest.json (this folder when the page is served over
+  http or https, or the public GitHub copy when the page is a local file).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sequencer setup</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --blue: #0072b2;
+    --amber: #e69f00;
+    --vermilion: #d55e00;
+    --purple: #cc79a7;
+    --gray: #6e6e6e;
+    --ink: CanvasText;
+  }
+  body { font: 16px/1.4 system-ui, sans-serif; max-width: 52rem; margin: 1.5rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; margin-bottom: 0.2rem; }
+  h2 { font-size: 1.05rem; margin: 1.1rem 0 0.3rem; }
+  p.sub { margin-top: 0; opacity: 0.75; }
+  fieldset { border: 1px solid #8886; border-radius: 6px; margin: 1rem 0; padding: 0.6rem 0.9rem 0.9rem; }
+  legend { padding: 0 0.4rem; font-weight: 600; }
+  button, select, input { font: inherit; padding: 0.35rem 0.7rem; }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; }
+  input[type=number] { width: 5.5rem; }
+  .row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin: 0.4rem 0; }
+  dl { display: grid; grid-template-columns: 11rem 1fr; gap: 0.2rem 0.6rem; margin: 0.4rem 0; }
+  dt { opacity: 0.7; }
+  dd { margin: 0; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 0.25rem 0.4rem; }
+  #banner { padding: 0.6rem 0.9rem; border-radius: 6px; background: #d55e0022; border: 2px solid var(--vermilion); margin: 1rem 0; }
+  #message { min-height: 1.4em; margin: 0.4rem 0; }
+  .bad { color: var(--vermilion); font-weight: 600; }
+  .good { color: var(--blue); font-weight: 600; }
+  .warn { color: #8a5a00; font-weight: 600; }
+  #log { height: 12rem; overflow-y: auto; border: 1px solid #8886; border-radius: 6px; padding: 0.4rem 0.6rem;
+         font: 13px/1.35 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; }
+  #log .tx { color: var(--blue); }
+  #log .ok { color: var(--blue); }
+  #log .bad { color: var(--vermilion); }
+  details { margin: 0.6rem 0; }
+  summary { cursor: pointer; font-weight: 600; }
+  .status-line { display: flex; flex-wrap: wrap; gap: 0.35rem 0.7rem; align-items: center; margin: 0.25rem 0; }
+  .sig { display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.82rem; }
+  .tag { font: 700 0.65rem/1 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 0.04em;
+         border: 1px solid #8888; border-radius: 3px; padding: 0.08rem 0.22rem; color: var(--gray); }
+  .tag.in { border-color: var(--blue); color: var(--blue); }
+  .tag.out { border-color: var(--purple); color: var(--purple); }
+  .pill { display: inline-block; min-width: 0; padding: 0.02rem 0.32rem; border-radius: 999px;
+          font: 600 0.75rem/1.25 ui-monospace, Menlo, Consolas, monospace; border: 1.5px solid var(--gray);
+          background: transparent; color: var(--ink); }
+  .pill.en.idle { border-style: solid; border-color: var(--gray); color: var(--gray); }
+  .pill.en.active { border-style: solid; border-width: 2px; border-color: var(--blue); color: var(--blue); background: #0072b218; }
+  .pill.en.wait { border-style: solid; border-width: 2px; border-color: var(--amber); color: #8a5a00; background: #e69f0022; }
+  .pill.en.fault { border-style: solid; border-width: 2.5px; border-color: var(--vermilion); color: var(--vermilion); background: #d55e0018; }
+  .pill.off { border-style: dashed; border-color: #999; color: #888; background: transparent; opacity: 0.72; }
+  .sig.off .tag { border-style: dashed; color: #888; border-color: #aaa; }
+  small.hint { display: block; margin-top: 0.35rem; }
+
+  .tip { display: inline-flex; align-items: center; justify-content: center; width: 1.05rem; height: 1.05rem;
+         margin-left: 0.2rem; padding: 0; border: 1.5px solid var(--blue); border-radius: 999px;
+         background: transparent; color: var(--blue); font: 700 0.72rem/1 system-ui, sans-serif; cursor: help; }
+  .tip-pop { position: fixed; z-index: 20; max-width: 22rem; padding: 0.45rem 0.6rem; border: 2px solid var(--blue);
+             border-radius: 6px; background: Canvas; color: CanvasText; font: 0.82rem/1.35 system-ui, sans-serif;
+             box-shadow: 0 2px 8px #0004; }
+  #simBar { display: none; margin: 0.6rem 0; padding: 0.45rem 0.7rem; border: 2px solid var(--amber); border-radius: 6px; }
+  #simBar.on { display: block; }
+  progress { width: 100%; height: 0.8rem; }
+  .rel-list { height: 6.6rem; overflow-y: auto; border: 1px solid #8886; border-radius: 6px; margin: 0.35rem 0; }
+  .rel-row { display: grid; grid-template-columns: 6.5rem 7.2rem 1fr; column-gap: 0.6rem; align-items: center;
+             height: 1.65rem; padding: 0 0.45rem; cursor: pointer;
+             font: 13px/1.65rem ui-monospace, Menlo, Consolas, monospace; }
+  .rel-row:hover, .rel-row:focus { background: #0072b214; outline: none; }
+  .rel-row.sel { background: #0072b222; }
+  .rel-row .mark { text-align: right; }
+  .rel-row .mark.available { color: var(--blue); font-weight: 700; }
+  .rel-row .mark.current { font-weight: 700; }
+  .rel-row .mark.older { color: var(--gray); }
+  .rel-empty { padding: 0.35rem 0.45rem; opacity: 0.75; }
+  .rel-notes { margin: 0.35rem 0 0.1rem; }
+  .rel-meta { font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; opacity: 0.8; overflow-wrap: anywhere; }
+  .rel-status { margin: 0.15rem 0 0.45rem; }
+  #catalogNotice { min-height: 1.2em; margin: 0.25rem 0; }
+  .local-hex { margin: 0.75rem 0 0.2rem; }
+</style>
+</head>
+<body>
+<h1>Sequencer setup</h1>
+<p class="sub">Configure the ATtiny1616 sequencer over USB. Chrome or Edge, 57600 baud.</p>
+<div id="banner" hidden></div>
+<div id="message" aria-live="polite"></div>
+
+<fieldset>
+  <legend>Board <button type="button" class="tip" data-tip="Connect uses the FTDI USB serial port at 57600 baud. Leave J2 on Comms. The page checks protocol and firmware revision. Try Demo runs the same page with no board, including in browsers without Web Serial.">?</button></legend>
+  <div class="row">
+    <button id="conn">Connect…</button>
+    <button type="button" class="tip" data-tip="The port picker is filtered to FTDI USB-to-serial adapters (USB vendor ID 0x0403). The Sequencer board uses an FT230XS at 57600 baud. Leave jumper J2 on Comms, not Program. In the chooser, pick the FTDI / FT230X USB Serial Port entry. If several FTDI devices are attached, unplug and replug the Sequencer and choose the port that appears.">?</button>
+    <button id="demo">Try Demo (Simulator)</button>
+    <button id="disc" disabled>Disconnect</button>
+  </div>
+  <small>Plug the sequencer in by USB, press Connect, and pick the FTDI port. The board takes about a second to start.</small>
+  <dl>
+    <dt>Firmware</dt><dd id="vRev">not connected</dd>
+    <dt>Protocol</dt><dd id="vProto">not connected</dd>
+  </dl>
+  <div id="vVerdict"></div>
+</fieldset>
+
+
+<div id="simBar">
+  <b>Simulator</b>
+  <label><input type="checkbox" id="simKey"> KEY pin high</label>
+  <label><input type="checkbox" id="simRts"> RTS pin high</label>
+  <label><input type="checkbox" id="simFs" checked> Preamp pin high (open)</label>
+  <button id="demoExit" type="button">Exit demo</button>
+  <small class="hint">These are MCU pin levels. Active-low KEY is keyed when the pin is low. The preamp contact is safe when the configured safe level is present.</small>
+</div>
+
+<fieldset>
+  <legend>Firmware update <button type="button" class="tip" data-tip="The list is released Optiboot firmware from GitHub, newest first. Check now reloads that list and does not flash. Flash selected version downloads the HEX, checks its SHA-256, and writes it. The image must start at 0x200 and fit in 15872 bytes. The page sends ! at 57600, reopens the same port at 115200, and writes 64-byte pages with STK500. A local HEX file is for a build that is not published. If Optiboot does not answer, install it once over UPDI as described in software/INITIAL-PROGRAMMING.md. Demo mode uses sample versions and runs the progress bar without a board.">?</button></legend>
+  <div id="relList" class="rel-list" role="listbox" aria-label="Firmware versions"></div>
+  <div id="relNotes" class="rel-notes">Hover a version to read what changed.</div>
+  <div id="relMeta" class="rel-meta"></div>
+  <div id="relStatus" class="rel-status"></div>
+  <div class="row">
+    <button type="button" id="checkNow">Check now</button>
+    <button type="button" id="flashSelected" disabled>Flash selected version</button>
+  </div>
+  <div id="catalogNotice"></div>
+  <p class="local-hex">Or flash a local <code>.hex</code> file…</p>
+  <div class="row">
+    <input type="file" id="hexFile" accept=".hex,text/plain">
+    <button id="flashBtn" disabled>Flash local file</button>
+  </div>
+  <div id="hexInfo">No HEX selected.</div>
+  <progress id="flashProgress" max="100" value="0"></progress>
+  <div id="flashStatus"></div>
+</fieldset>
+
+<fieldset>
+  <legend>Live status <button type="button" class="tip" data-tip="State walks RX, S1T–S4T, WAIT_FS, TX, then S4R–S1R. KEY is always an input. RTS, CTS, and the X6 preamp contact follow the enable checkboxes. A dashed pill means that signal is disabled. Fault stays latched until the key is released. WAIT_FS is the fail-safe wait.">?</button></legend>
+  <div class="status-line" id="statusCore">
+    <span class="sig"><span class="tag">SEQ</span> State <span class="pill" id="stState">– idle</span></span>
+    <span class="sig" id="sigKey"><span class="tag in">IN</span> KEY <span class="pill" id="stKey">– open</span></span>
+    <span class="sig" id="sigRts"><span class="tag in">IN</span> RTS <span class="pill" id="stRts">– disabled</span></span>
+    <span class="sig" id="sigCts"><span class="tag out">OUT</span> CTS <span class="pill" id="stCts">– disabled</span></span>
+    <span class="sig"><span class="tag">SEQ</span> Fault <span class="pill" id="stFault">✓ clear</span></span>
+  </div>
+  <div class="status-line">
+    <span class="sig" id="sigFs"><span class="tag in">IN</span> Preamp contact (X6) <span class="pill" id="stFs">– disabled</span></span>
+  </div>
+  <small class="hint">Inputs: KEY, RTS, preamp contact on X6. Outputs: CTS and step contacts 1–4. Dashed pills are disabled in the current form.</small>
+</fieldset>
+
+<fieldset>
+  <legend>Step outputs (1–4) <button type="button" class="tip" data-tip="On key, the sequencer asserts step 1, then 2, then 3, then 4, waiting each TX delay. On unkey it releases step 4 back to step 1, waiting each RX delay. The RX contact setting is what o/c store: Open on RX means the contact closes on TX; Closed on RX means it opens on TX.">?</button></legend>
+  <table>
+    <thead><tr><th>Output step</th><th>TX delay (ms)</th><th>RX delay (ms)</th><th>RX contact (TX is the opposite)</th></tr></thead>
+    <tbody id="steps"></tbody>
+  </table>
+  <div class="row">
+    <label>KEY polarity (input) <button type="button" class="tip" data-tip="Active low means KEY is asserted when the MCU pin is low. That is the default and matches the optocoupler wiring. Active high asserts KEY when the pin is high.">?</button>
+      <select id="keyPol">
+        <option value="0" selected>active low</option>
+        <option value="1">active high</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="rtsEn"> RTS keying (input) <button type="button" class="tip" data-tip="When enabled, USB RTS can key the sequencer. RTS polarity defaults to active low, matching the usual RTS line.">?</button></label>
+    <label>RTS polarity <button type="button" class="tip" data-tip="Active low means RTS keys the sequencer when the MCU pin is low. That is the default. Active high keys when the pin is high.">?</button>
+      <select id="rtsPol">
+        <option value="0" selected>active low</option>
+        <option value="1">active high</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="ctsEn"> CTS ready (output) <button type="button" class="tip" data-tip="When enabled, CTS asserts only after the full TX sequence, and only after the fail-safe gate has passed.">?</button></label>
+    <label>TX timeout <button type="button" class="tip" data-tip="Watchdog for a stuck key. After this many seconds in TX the sequencer returns to RX and waits for the key to release. 0 disables the timeout.">?</button> <input type="number" id="timeout" min="0" max="255" value="120"> s (0 = off)</label>
+  </div>
+  <small class="hint">Step <code>o</code>/<code>c</code> store the RX contact. Open on RX means the contact closes on TX. Closed on RX means the contact opens on TX.</small>
+</fieldset>
+
+<fieldset>
+  <legend>Tower preamp fail-safe (input on X6 / PB4) <button type="button" class="tip" data-tip="EME3 fail-safe contacts close to ground when the tower relay is safe. Wire that contact through the external surge-protected X6 circuit, not straight to PB4. Safe when, gate step, debounce, and wait timeout control the hold. A timeout or lost contact aborts to RX and latches Fault until unkeyed. CTS stays down until the fail-safe gate passes and TX is reached.">?</button></legend>
+  <div class="row"><label><input type="checkbox" id="fsEn"> Enable fail-safe gate</label></div>
+  <div class="row">
+    <label>Safe when <button type="button" class="tip" data-tip="Active low: closed to ground is safe. Active high: open is safe. The default matches an EME3 fail-safe contact that closes to ground.">?</button>
+      <select id="fsPol">
+        <option value="0">closed to ground / active low</option>
+        <option value="1">open / active high</option>
+      </select>
+    </label>
+    <label>Gate TX step <button type="button" class="tip" data-tip="The TX step that waits for the fail-safe contact. Default is step 4, the final PA enable.">?</button>
+      <select id="fsGate">
+        <option>1</option><option>2</option><option>3</option><option selected>4</option>
+      </select>
+    </label>
+  </div>
+  <div class="row">
+    <label>Debounce <button type="button" class="tip" data-tip="The contact must stay safe for this many milliseconds before the gated step is asserted.">?</button> <input type="number" id="fsDeb" min="0" max="255" value="8"> ms</label>
+    <label>Wait timeout <button type="button" class="tip" data-tip="Maximum time to wait for a safe contact. 0 waits while the key stays down. A timeout aborts to RX and latches Fault.">?</button> <input type="number" id="fsTo" min="0" max="65535" value="1000"> ms (0 = wait while keyed)</label>
+  </div>
+  <small>Leave this disabled unless a tower preamp fail-safe contact is wired through the surge-protected X6 interface.</small>
+</fieldset>
+
+<div class="row">
+  <button id="apply" disabled>Apply</button> <button type="button" class="tip" data-tip="Apply writes the form to live RAM. Save to EEPROM keeps those settings for the next power-up.">?</button>
+  <button id="save" disabled>Save to EEPROM</button>
+</div>
+
+<details>
+  <summary>Advanced</summary> <button type="button" class="tip" data-tip="Factory defaults restores and saves the built-in settings. Bootloader/Reset sends ! so Optiboot can take over. JSON export and import copy the form. The raw console accepts the same line commands as the board.">?</button>
+  <div class="row">
+    <button id="defaults" disabled>Factory defaults (Init)</button>
+    <button id="boot" disabled>Bootloader / Reset</button>
+  </div>
+  <div class="row">
+    <button id="exportBtn" disabled>Export JSON</button>
+    <label>Import JSON <input type="file" id="importFile" accept="application/json" disabled></label>
+  </div>
+  <small class="hint" id="importHint">Connect to the board before importing a JSON config.</small>
+  <h2>Raw serial console</h2>
+  <div class="row">
+    <input type="text" id="rawCmd" placeholder="V" style="flex:1">
+    <button id="rawSend" disabled>Send</button>
+  </div>
+  <div id="log" aria-live="polite"></div>
+</details>
+
+<p><small>Source: <a href="https://github.com/wa1hco/Sequencer">wa1hco/Sequencer</a>. GPL-3.0-or-later.</small></p>
+
+<script id="sequencer-core">
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Intel HEX, STK500v1 framing, and the sequencer simulator.
+// The setup page inlines this file so it still works as a local HTML file.
+(function (root) {
+  const APP_START = 0x200;
+  const APP_END = 0x3fff;
+  const APP_LIMIT = 15872;
+  const PAGE_SIZE = 64; // ATtiny1616 flash page, avrdude t1616 page_size 0x40
+  const STK = {
+    OK: 0x10,
+    INSYNC: 0x14,
+    CRC_EOP: 0x20,
+    GET_SYNC: 0x30,
+    ENTER_PROGMODE: 0x50,
+    LEAVE_PROGMODE: 0x51,
+    LOAD_ADDRESS: 0x55,
+    PROG_PAGE: 0x64,
+    READ_PAGE: 0x74,
+    READ_SIGN: 0x75,
+  };
+
+  function hexByte(text, index) {
+    const n = parseInt(text.slice(index, index + 2), 16);
+    if (!Number.isFinite(n)) throw new Error('Intel HEX has a non-hex character.');
+    return n;
+  }
+
+  function parseIntelHex(text) {
+    const memory = new Map();
+    let base = 0;
+    let sawEof = false;
+    const lines = String(text).split(/\r?\n/);
+    for (let lineNo = 0; lineNo < lines.length; lineNo++) {
+      const line = lines[lineNo].trim();
+      if (!line) continue;
+      if (line[0] !== ':') throw new Error('Intel HEX line ' + (lineNo + 1) + ' does not start with ":".');
+      if (line.length < 11 || (line.length % 2) !== 1) {
+        throw new Error('Intel HEX line ' + (lineNo + 1) + ' has the wrong length.');
+      }
+      const count = hexByte(line, 1);
+      const addr = (hexByte(line, 3) << 8) | hexByte(line, 5);
+      const type = hexByte(line, 7);
+      if (line.length !== 11 + count * 2) {
+        throw new Error('Intel HEX line ' + (lineNo + 1) + ' length does not match its byte count.');
+      }
+      let sum = count + (addr >> 8) + (addr & 0xff) + type;
+      const data = [];
+      for (let i = 0; i < count; i++) {
+        const b = hexByte(line, 9 + i * 2);
+        data.push(b);
+        sum += b;
+      }
+      const checksum = hexByte(line, 9 + count * 2);
+      if (((sum + checksum) & 0xff) !== 0) {
+        throw new Error('Intel HEX line ' + (lineNo + 1) + ' has a bad checksum.');
+      }
+      if (type === 0x00) {
+        for (let i = 0; i < data.length; i++) memory.set(base + addr + i, data[i]);
+      } else if (type === 0x01) {
+        sawEof = true;
+      } else if (type === 0x02) {
+        if (data.length !== 2) throw new Error('Intel HEX extended segment record is the wrong size.');
+        base = ((data[0] << 8) | data[1]) << 4;
+      } else if (type === 0x04) {
+        if (data.length !== 2) throw new Error('Intel HEX extended linear record is the wrong size.');
+        base = ((data[0] << 8) | data[1]) << 16;
+      } else if (type !== 0x03 && type !== 0x05) {
+        throw new Error('Intel HEX line ' + (lineNo + 1) + ' uses an unsupported record type.');
+      }
+    }
+    if (!sawEof) throw new Error('Intel HEX file has no end-of-file record.');
+    if (memory.size === 0) throw new Error('Intel HEX file contains no data.');
+    let min = Infinity;
+    let max = -Infinity;
+    for (const addr of memory.keys()) {
+      if (addr < min) min = addr;
+      if (addr > max) max = addr;
+    }
+    return { memory, min, max, bytes: memory.size };
+  }
+
+  function validateOptibootImage(parsed) {
+    if (parsed.min < APP_START) {
+      throw new Error('This HEX starts at 0x' + parsed.min.toString(16) +
+        '. Optiboot needs an application linked at 0x200. A UPDI image that starts at 0x000 cannot be flashed over USB.');
+    }
+    if (parsed.max > APP_END) {
+      throw new Error('This HEX runs past 0x3FFF and will not fit in the 15872-byte Optiboot application area.');
+    }
+    const size = parsed.max - APP_START + 1;
+    if (size > APP_LIMIT) {
+      throw new Error('This image is ' + size + ' bytes, larger than the 15872-byte Optiboot limit.');
+    }
+    const image = new Uint8Array(size);
+    image.fill(0xff);
+    for (const [addr, value] of parsed.memory.entries()) {
+      image[addr - APP_START] = value;
+    }
+    return { start: APP_START, end: parsed.max, size, image, dataBytes: parsed.bytes };
+  }
+
+  // megaTinyCore Optiboot for tinyAVR 0/1 uses a byte address in LOAD_ADDRESS.
+  // The word-address multiply is commented out in optiboot_x.c.
+  function stkLoadAddress(byteAddress) {
+    return Uint8Array.of(STK.LOAD_ADDRESS, byteAddress & 0xff, (byteAddress >> 8) & 0xff, STK.CRC_EOP);
+  }
+
+  function stkProgPage(pageBytes) {
+    if (pageBytes.length !== PAGE_SIZE) throw new Error('ATtiny1616 Optiboot writes 64-byte pages.');
+    const out = new Uint8Array(5 + PAGE_SIZE);
+    out[0] = STK.PROG_PAGE;
+    out[1] = 0;
+    out[2] = PAGE_SIZE;
+    out[3] = 0x46; // 'F'
+    out.set(pageBytes, 4);
+    out[4 + PAGE_SIZE] = STK.CRC_EOP;
+    return out;
+  }
+
+  function stkReadPage() {
+    return Uint8Array.of(STK.READ_PAGE, 0, PAGE_SIZE, 0x46, STK.CRC_EOP);
+  }
+
+  function stkSimple(cmd) {
+    return Uint8Array.of(cmd, STK.CRC_EOP);
+  }
+
+  function pageAt(image, offset) {
+    const page = new Uint8Array(PAGE_SIZE);
+    page.fill(0xff);
+    page.set(image.subarray(offset, Math.min(image.length, offset + PAGE_SIZE)));
+    return page;
+  }
+
+  const STATE_NAME = ['RX', 'S1T', 'S2T', 'S3T', 'S4T', 'TX', 'S4R', 'S3R', 'S2R', 'S1R', 'WAIT_FS'];
+
+  function defaultConfig() {
+    return {
+      steps: [0, 1, 2, 3].map(() => ({ tx: 75, rx: 75, pol: 0 })),
+      rts: 0, cts: 0, keyPolarity: 0, rtsPolarity: 0, timeout: 120,
+      fsEnable: 0, fsPolarity: 0, fsGate: 4, fsDebounce: 8, fsTimeout: 1000,
+    };
+  }
+
+  function createSimulator() {
+    const sim = {
+      cfg: defaultConfig(),
+      saved: defaultConfig(),
+      keyHigh: true,
+      rtsHigh: true,
+      fsHigh: true,
+      state: 0,
+      prev: 0,
+      next: 0,
+      timeStart: 0,
+      timeDelay: 0,
+      timeout: 0,
+      fault: 0,
+      fsSafeSince: 0,
+      fsSafeTiming: 0,
+      cts: 0,
+      rev: 'demo',
+    };
+
+    function asserted(pinHigh, polarity) {
+      return polarity ? (pinHigh ? 1 : 0) : (pinHigh ? 0 : 1);
+    }
+    function fsSafe() {
+      const low = sim.fsHigh ? 0 : 1;
+      if (sim.cfg.fsPolarity) return low ? 0 : 1;
+      return low ? 1 : 0;
+    }
+    function gateIndex() {
+      const step = sim.cfg.fsGate;
+      return ((step < 1 || step > 4) ? 4 : step) - 1;
+    }
+    function rxState(idx) { return 6 + (3 - idx); }
+    function txState(idx) { return 1 + idx; }
+    function unwind(state) {
+      if (state === 10) {
+        const gate = gateIndex();
+        return gate === 0 ? 0 : rxState(gate - 1);
+      }
+      if (state >= 1 && state <= 4) return rxState(state - 1);
+      if (state === 5) return 6;
+      return 0;
+    }
+    function firstTx() {
+      return (sim.cfg.fsEnable && gateIndex() === 0) ? 10 : 1;
+    }
+    function afterTx(idx) {
+      if (idx >= 3) return 5;
+      const nextIdx = idx + 1;
+      if (sim.cfg.fsEnable && nextIdx === gateIndex()) return 10;
+      return txState(nextIdx);
+    }
+
+    sim.tick = function (now) {
+      const key = asserted(sim.keyHigh, sim.cfg.keyPolarity);
+      const rtsPin = asserted(sim.rtsHigh, sim.cfg.rtsPolarity);
+      const rts = (sim.cfg.rts && rtsPin) ? 1 : 0;
+      const rawKey = (key || rts) ? 1 : 0;
+      const safe = fsSafe();
+      const keyed = (rawKey && !sim.timeout && !sim.fault) ? 1 : 0;
+      sim.prev = sim.state;
+      sim.state = sim.next;
+      const gate = gateIndex();
+      let gated = 0;
+      if (sim.cfg.fsEnable) {
+        if (sim.state === 5) gated = 1;
+        else if (sim.state >= 1 && sim.state <= 4 && (sim.state - 1) >= gate) gated = 1;
+      }
+      if (gated && !safe) {
+        sim.cts = 0;
+        sim.fault = 1;
+        sim.next = unwind(sim.state);
+        sim.state = sim.next;
+        if (sim.state >= 6 && sim.state <= 9) {
+          const idx = 9 - sim.state;
+          sim.timeStart = now;
+          sim.timeDelay = sim.cfg.steps[idx].rx;
+          sim.next = sim.state;
+        }
+        return sim.status(rawKey, rts, safe);
+      }
+      if (sim.state === 0) {
+        if (sim.state !== sim.prev) sim.timeStart = now;
+        if (sim.timeout || sim.fault) {
+          if (rawKey) return sim.status(rawKey, rts, safe);
+          sim.timeout = 0;
+          sim.fault = 0;
+        }
+        if (rawKey && !sim.timeout && !sim.fault) sim.next = firstTx();
+      } else if (sim.state >= 1 && sim.state <= 4) {
+        const idx = sim.state - 1;
+        if (!keyed) sim.next = rxState(idx);
+        else if (sim.prev !== sim.state) {
+          sim.timeStart = now;
+          sim.timeDelay = sim.cfg.steps[idx].tx;
+        } else if ((now - sim.timeStart) >= sim.timeDelay) sim.next = afterTx(idx);
+      } else if (sim.state === 10) {
+        if (sim.prev !== sim.state) {
+          sim.timeStart = now;
+          sim.fsSafeTiming = 0;
+          sim.cts = 0;
+        }
+        if (!keyed) sim.next = unwind(10);
+        else if (sim.cfg.fsTimeout > 0 && (now - sim.timeStart) >= sim.cfg.fsTimeout) {
+          sim.fault = 1;
+          sim.next = unwind(10);
+        } else if (safe) {
+          if (!sim.fsSafeTiming) {
+            sim.fsSafeTiming = 1;
+            sim.fsSafeSince = now;
+          } else if ((now - sim.fsSafeSince) >= sim.cfg.fsDebounce) sim.next = txState(gate);
+        } else sim.fsSafeTiming = 0;
+      } else if (sim.state === 5) {
+        if (sim.prev !== sim.state) {
+          sim.timeStart = now;
+          sim.cts = sim.cfg.cts ? 1 : 0;
+        }
+        if (sim.cfg.timeout > 0 && (now - sim.timeStart) > sim.cfg.timeout * 1000) sim.timeout = 1;
+        if (!keyed) {
+          sim.next = 6;
+          sim.cts = 0;
+        }
+      } else if (sim.state >= 6 && sim.state <= 9) {
+        const idx = 9 - sim.state;
+        if (keyed) sim.next = txState(idx);
+        else if (sim.prev !== sim.state) {
+          sim.timeStart = now;
+          sim.timeDelay = sim.cfg.steps[idx].rx;
+          sim.cts = 0;
+        } else if ((now - sim.timeStart) >= sim.timeDelay) sim.next = idx === 0 ? 0 : rxState(idx - 1);
+      }
+      return sim.status(rawKey, rts, safe);
+    };
+
+    sim.status = function (rawKey, rts, safe) {
+      const key = rawKey === undefined ? 0 : rawKey;
+      const rtsOn = rts === undefined ? 0 : rts;
+      const fsOk = safe === undefined ? fsSafe() : safe;
+      return {
+        STATE: STATE_NAME[sim.state] || '?',
+        KEY: String(key),
+        RTS: String(rtsOn),
+        CTS: String(sim.cts),
+        FS: sim.fsHigh ? '0' : '1',
+        FSAFE: String(fsOk),
+        FAULT: String(sim.fault),
+        FSEN: String(sim.cfg.fsEnable),
+        REV: sim.rev,
+        PROTO: '1',
+      };
+    };
+
+    sim.formatV = function () {
+      const s = sim.status(
+        asserted(sim.keyHigh, sim.cfg.keyPolarity) || (sim.cfg.rts && asserted(sim.rtsHigh, sim.cfg.rtsPolarity)) ? 1 : 0,
+        (sim.cfg.rts && asserted(sim.rtsHigh, sim.cfg.rtsPolarity)) ? 1 : 0,
+        fsSafe()
+      );
+      const c = sim.cfg;
+      let line = 'OK STATE=' + s.STATE + ' KEY=' + s.KEY + ' RTS=' + s.RTS + ' CTS=' + s.CTS +
+        ' FS=' + s.FS + ' FSAFE=' + s.FSAFE + ' FAULT=' + s.FAULT;
+      for (let i = 0; i < 4; i++) {
+        line += ' S' + i + '=' + c.steps[i].tx + ',' + c.steps[i].rx + ',' + c.steps[i].pol;
+      }
+      line += ' RTSEN=' + c.rts + ' CTSEN=' + c.cts + ' TO=' + c.timeout +
+        ' FSEN=' + c.fsEnable + ' FSPOL=' + c.fsPolarity + ' FSGATE=' + c.fsGate +
+        ' FSDEB=' + c.fsDebounce + ' FSTO=' + c.fsTimeout +
+        ' KEYPOL=' + c.keyPolarity + ' RTSPOL=' + c.rtsPolarity +
+        ' PROTO=1 REV=' + sim.rev;
+      return line;
+    };
+
+    sim.command = function (line) {
+      const text = String(line).trim();
+      if (text === 'V') return sim.formatV();
+      if (text === 'SAVE') {
+        sim.saved = JSON.parse(JSON.stringify(sim.cfg));
+        return sim.formatV();
+      }
+      if (text === 'DEFAULTS') {
+        sim.cfg = defaultConfig();
+        sim.saved = defaultConfig();
+        return sim.formatV();
+      }
+      if (text === '!' || text === 'BOOT') return 'reset';
+      if (text.startsWith('SET ')) {
+        const tok = text.slice(4).trim().split(/\s+/);
+        const c = sim.cfg;
+        if (tok[0] === 'STEP' && tok.length >= 4) {
+          const idx = Number(tok[1]);
+          if (idx < 0 || idx > 3) return 'ERR range, step 0 to 3';
+          if (tok[2] === 'TX') c.steps[idx].tx = Number(tok[3]);
+          else if (tok[2] === 'RX') c.steps[idx].rx = Number(tok[3]);
+          else if (tok[2] === 'POL') c.steps[idx].pol = (tok[3] === 'CLOSED' || tok[3] === '1') ? 1 : 0;
+          else return 'ERR syntax';
+        } else if (tok[0] === 'KEY' && tok[1] === 'POL') c.keyPolarity = Number(tok[2]) ? 1 : 0;
+        else if (tok[0] === 'RTS' && tok[1] === 'POL') c.rtsPolarity = Number(tok[2]) ? 1 : 0;
+        else if (tok[0] === 'RTS') c.rts = Number(tok[1]) ? 1 : 0;
+        else if (tok[0] === 'CTS') c.cts = Number(tok[1]) ? 1 : 0;
+        else if (tok[0] === 'TIMEOUT') c.timeout = Number(tok[1]);
+        else if (tok[0] === 'FS' && tok[1] === 'ENABLE') c.fsEnable = Number(tok[2]) ? 1 : 0;
+        else if (tok[0] === 'FS' && tok[1] === 'POL') c.fsPolarity = Number(tok[2]) ? 1 : 0;
+        else if (tok[0] === 'FS' && tok[1] === 'STEP') c.fsGate = Number(tok[2]);
+        else if (tok[0] === 'FS' && tok[1] === 'DEB') c.fsDebounce = Number(tok[2]);
+        else if (tok[0] === 'FS' && tok[1] === 'TO') c.fsTimeout = Number(tok[2]);
+        else return 'ERR unknown SET';
+        return sim.formatV();
+      }
+      return 'ERR unknown command';
+    };
+
+    return sim;
+  }
+
+  const CATALOG_RAW = 'https://raw.githubusercontent.com/wa1hco/Sequencer/main/docs/firmware/';
+  const DEMO_REV = 'b100000';
+  const DEMO_HEX = {
+    'v1.1.0': ':040200000C94110049\n:00000001FF\n',
+    'v1.0.0': ':040200000C9410004A\n:00000001FF\n',
+    'v0.9.0': ':040200000C94090051\n:00000001FF\n',
+  };
+  const DEMO_RELEASES = [
+    {
+      tag: 'v1.1.0', rev: 'c0ffee1', date: '2026-12-01',
+      file: 'sequencer-v1.1.0-optiboot.hex',
+      sha256: '515598514b13b4d95603438fe90f6a668efb6e02d2a1d8a219967c2dffc5c2cd',
+      bytes: 32, hex: DEMO_HEX['v1.1.0'],
+      notes: 'Preamp fail-safe gate on X6, plus active-low and active-high polarity for KEY, RTS, and the preamp contact.',
+    },
+    {
+      tag: 'v1.0.0', rev: DEMO_REV, date: '2026-06-15',
+      file: 'sequencer-v1.0.0-optiboot.hex',
+      sha256: 'cc2cb053d1e4f06fabdd5cc2fd04d20fa3e0578d8fc0f21e9f5e9915c8fb424a',
+      bytes: 32, hex: DEMO_HEX['v1.0.0'],
+      notes: 'Optiboot USB update. Four sequenced contacts, RTS keying, and CTS ready.',
+    },
+    {
+      tag: 'v0.9.0', rev: 'a090000', date: '2025-12-20',
+      file: 'sequencer-v0.9.0-optiboot.hex',
+      sha256: '8a1a4e4676a0fe71c9ae415fb7fcf23366003f9f7633760a85e9bfe82ec68043',
+      bytes: 32, hex: DEMO_HEX['v0.9.0'],
+      notes: 'Earlier sequencer build, before the fail-safe input.',
+    },
+  ];
+
+  function normalizeRev(rev) {
+    return String(rev || '').trim().toLowerCase().replace(/-dirty$/, '');
+  }
+
+  function versionKey(tag) {
+    const match = /^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.]+))?$/.exec(String(tag || ''));
+    if (!match) return null;
+    return [Number(match[1]), Number(match[2]), Number(match[3]), match[4] || ''];
+  }
+
+  function compareVersionDesc(a, b) {
+    const ka = versionKey(a.tag);
+    const kb = versionKey(b.tag);
+    if (!ka && !kb) return 0;
+    if (!ka) return 1;
+    if (!kb) return -1;
+    for (let i = 0; i < 3; i++) {
+      if (ka[i] !== kb[i]) return kb[i] - ka[i];
+    }
+    if (ka[3] === kb[3]) return 0;
+    if (!ka[3]) return -1;
+    if (!kb[3]) return 1;
+    return ka[3] < kb[3] ? 1 : -1;
+  }
+
+  function parseManifest(text) {
+    let data;
+    try {
+      data = typeof text === 'string' ? JSON.parse(text) : text;
+    } catch (err) {
+      throw new Error('Firmware catalog is not valid JSON.');
+    }
+    const list = Array.isArray(data) ? data : (data && data.releases);
+    if (!Array.isArray(list)) throw new Error('Firmware catalog has no release list.');
+    return list.map((item, index) => {
+      const where = 'Release ' + (index + 1);
+      if (!item || typeof item !== 'object') throw new Error(where + ' is not an object.');
+      const tag = String(item.tag || '').trim();
+      const rev = String(item.rev || '').trim();
+      const date = String(item.date || '').trim();
+      const file = String(item.file || '').trim();
+      const sha256 = String(item.sha256 || '').trim().toLowerCase();
+      const notes = String(item.notes == null ? '' : item.notes).trim();
+      const bytes = Number(item.bytes);
+      if (!versionKey(tag)) throw new Error(where + ' needs a version tag such as v1.0.0.');
+      if (!/^[0-9a-f]{7,40}$/i.test(rev)) throw new Error(where + ' needs a git rev.');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(where + ' needs a YYYY-MM-DD date.');
+      if (!/^sequencer-v\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?-optiboot\.hex$/.test(file)) {
+        throw new Error(where + ' has an unexpected firmware file name.');
+      }
+      if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error(where + ' needs a SHA-256.');
+      if (!Number.isInteger(bytes) || bytes < 1) throw new Error(where + ' needs a byte count.');
+      return { tag, rev, date, file, sha256, bytes, notes };
+    });
+  }
+
+  function classifyReleases(releases, boardRev) {
+    const rev = normalizeRev(boardRev);
+    const connected = rev !== '' && rev !== 'unknown' && rev !== '?';
+    const sorted = releases.slice().sort(compareVersionDesc);
+    const match = connected ? sorted.findIndex((entry) => normalizeRev(entry.rev) === rev) : -1;
+    const rows = sorted.map((entry, index) => {
+      let status = 'available';
+      if (match >= 0) {
+        if (index === match) status = 'this copy';
+        else if (index > match) status = 'older';
+      }
+      return Object.assign({}, entry, { status: status });
+    });
+    return { rows: rows, connected: connected, matched: match >= 0 };
+  }
+
+  function describeSelection(status, connected, matched) {
+    if (!connected) return 'Not connected. This version is available. Connect the board before flashing.';
+    if (!matched) return 'This board REV is not in the list, so this version is shown as available.';
+    if (status === 'this copy') return 'This is the firmware already on the board.';
+    if (status === 'older') return 'This version is older than the firmware on the board.';
+    return 'This version is newer than the firmware on the board.';
+  }
+
+  function catalogUrls(fileName, pageProtocol) {
+    const name = fileName || 'manifest.json';
+    if (!/^[\w.-]+$/.test(name)) throw new Error('Unexpected firmware file name.');
+    const relative = './firmware/' + name;
+    const raw = CATALOG_RAW + name;
+    let proto = pageProtocol;
+    if (proto == null) proto = (typeof location !== 'undefined' && location.protocol) ? location.protocol : 'https:';
+    if (proto === 'http:' || proto === 'https:') return [relative, raw];
+    return [raw];
+  }
+
+  function sha256Matches(actual, expected) {
+    const left = String(actual || '').trim().toLowerCase();
+    const right = String(expected || '').trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(left) || !/^[0-9a-f]{64}$/.test(right)) return false;
+    let diff = 0;
+    for (let i = 0; i < 64; i++) diff |= left.charCodeAt(i) ^ right.charCodeAt(i);
+    return diff === 0;
+  }
+
+  async function sha256Hex(bytes) {
+    const subtle = root.crypto && root.crypto.subtle;
+    if (!subtle || !subtle.digest) throw new Error('This browser cannot compute SHA-256.');
+    const digest = await subtle.digest('SHA-256', bytes);
+    const out = new Uint8Array(digest);
+    let hex = '';
+    for (let i = 0; i < out.length; i++) hex += out[i].toString(16).padStart(2, '0');
+    return hex;
+  }
+
+  async function verifyFirmwareBytes(bytes, expectedSha) {
+    const digest = await sha256Hex(bytes);
+    if (!sha256Matches(digest, expectedSha)) {
+      throw new Error('SHA-256 does not match the catalog. Nothing was flashed.');
+    }
+    const text = new TextDecoder().decode(bytes);
+    return validateOptibootImage(parseIntelHex(text));
+  }
+
+  const api = {
+    APP_START, APP_END, APP_LIMIT, PAGE_SIZE, STK,
+    CATALOG_RAW, DEMO_REV, DEMO_RELEASES,
+    parseIntelHex, validateOptibootImage,
+    stkLoadAddress, stkProgPage, stkReadPage, stkSimple, pageAt,
+    createSimulator, defaultConfig,
+    normalizeRev, parseManifest, classifyReleases, describeSelection, catalogUrls,
+    sha256Hex, sha256Matches, verifyFirmwareBytes,
+  };
+  root.SequencerCore = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+</script>
+<script>
+'use strict';
+
+const PAGE_VERSION = '2';
+const EXPECTED_PROTO = 1;
+const BAUD = 57600;
+const POLL_MS = 1000;
+
+const $ = (id) => document.getElementById(id);
+
+const board = {
+  port: null, reader: null, writer: null, connected: false,
+  pending: null, queue: Promise.resolve(), inFlight: 0, pollTimer: null,
+  status: null, proto: null, firstStatus: true, demo: false, flashing: false,
+};
+const sim = SequencerCore.createSimulator();
+let simTimer = null;
+let localImage = null;
+let catalog = [];
+let catalogState = 'unloaded';
+let selectedTag = '';
+let hoverTag = '';
+let catalogViewKey = '';
+let releaseView = { rows: [], connected: false, matched: false };
+
+function log(text, kind) {
+  const box = $('log');
+  const line = document.createElement('div');
+  line.className = kind || '';
+  line.textContent = text;
+  box.appendChild(line);
+  while (box.childNodes.length > 400) box.removeChild(box.firstChild);
+  box.scrollTop = box.scrollHeight;
+}
+
+function say(text, bad) {
+  const m = $('message');
+  m.textContent = text;
+  m.className = bad ? 'bad' : '';
+  log(text, bad ? 'bad' : '');
+}
+
+function parseStatus(text) {
+  const fields = {};
+  for (const part of text.split(' ').slice(1)) {
+    const eq = part.indexOf('=');
+    if (eq > 0) fields[part.slice(0, eq)] = part.slice(eq + 1);
+  }
+  return fields;
+}
+
+function onLine(text) {
+  const isOk = text.startsWith('OK ') || text === 'OK BOOT' || text === 'reset';
+  if (isOk || text.startsWith('ERR ')) {
+    if (isOk && text.startsWith('OK STATE=')) showStatus(parseStatus(text));
+    if (board.pending) {
+      clearTimeout(board.pending.timer);
+      const done = board.pending;
+      board.pending = null;
+      done.resolve(text);
+    }
+    return;
+  }
+  log(text, '');
+}
+
+async function readLoop() {
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    for (;;) {
+      const { value, done } = await board.reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let i;
+      while ((i = buffer.search(/[\r\n]/)) >= 0) {
+        const text = buffer.slice(0, i);
+        buffer = buffer.slice(i + 1);
+        if (text) onLine(text);
+      }
+    }
+  } catch (err) {
+    log('Serial read stopped: ' + err.message, 'bad');
+  }
+}
+
+function send(command, options) {
+  const opts = options || {};
+  const run = async () => {
+    if (!board.connected) throw new Error('not connected');
+    if (board.demo) {
+      if (!opts.quiet) log('> ' + command, 'tx');
+      const text = sim.command(command);
+      if (!opts.quiet) log(text, text.startsWith('OK') || text === 'reset' ? 'ok' : 'bad');
+      if (text.startsWith('OK STATE=')) showStatus(parseStatus(text));
+      if (text.startsWith('ERR')) throw new Error(text.slice(4));
+      return text;
+    }
+    if (!opts.quiet) log('> ' + command, 'tx');
+    const reply = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        board.pending = null;
+        reject(new Error('no reply from the board'));
+      }, opts.timeout || 4000);
+      board.pending = { resolve, reject, timer };
+    });
+    reply.catch(() => {});
+    await board.writer.write(new TextEncoder().encode('\n' + command + '\n'));
+    const text = await reply;
+    if (!opts.quiet) log(text, text.startsWith('OK') ? 'ok' : 'bad');
+    if (text.startsWith('ERR')) throw new Error(text.slice(4));
+    return text;
+  };
+  board.inFlight++;
+  const result = board.queue.then(run, run);
+  board.queue = result.catch(() => {});
+  result.catch(() => {}).finally(() => { board.inFlight--; });
+  return result;
+}
+
+function setPill(id, glyph, label, kind, enabled) {
+  const el = $(id);
+  el.textContent = glyph + ' ' + label;
+  el.className = 'pill ' + (enabled ? ('en ' + kind) : 'off');
+}
+
+function setSigEnabled(id, enabled) {
+  $(id).classList.toggle('off', !enabled);
+}
+
+function enabledFlags() {
+  return {
+    rts: $('rtsEn').checked,
+    cts: $('ctsEn').checked,
+    fs: $('fsEn').checked,
+  };
+}
+
+function renderLive() {
+  const s = board.status || {};
+  const en = enabledFlags();
+  const state = s.STATE || '';
+  if ((!board.connected && !board.demo) || !state) {
+    setPill('stState', '–', 'idle', 'idle', true);
+  } else if (state === 'TX') {
+    setPill('stState', '●', 'TX', 'active', true);
+  } else if (state === 'WAIT_FS') {
+    setPill('stState', '▲', 'WAIT_FS', 'wait', true);
+  } else if (state === 'RX') {
+    setPill('stState', '–', 'RX', 'idle', true);
+  } else {
+    setPill('stState', '▲', state, 'wait', true);
+  }
+
+  setSigEnabled('sigKey', true);
+  if (s.KEY === '1') setPill('stKey', '●', 'keyed', 'active', true);
+  else setPill('stKey', '–', (board.connected || board.demo) ? 'open' : 'idle', 'idle', true);
+
+  setSigEnabled('sigRts', en.rts);
+  if (!en.rts) setPill('stRts', '–', 'disabled', 'idle', false);
+  else if (s.RTS === '1') setPill('stRts', '●', 'up', 'active', true);
+  else setPill('stRts', '–', 'down', 'idle', true);
+
+  setSigEnabled('sigCts', en.cts);
+  if (!en.cts) setPill('stCts', '–', 'disabled', 'idle', false);
+  else if (s.CTS === '1') setPill('stCts', '✓', 'ready', 'active', true);
+  else setPill('stCts', '–', 'wait', 'idle', true);
+
+  setSigEnabled('sigFs', en.fs);
+  if (!en.fs) setPill('stFs', '–', 'disabled', 'idle', false);
+  else if (s.FSAFE === '1') setPill('stFs', '✓', 'safe', 'active', true);
+  else setPill('stFs', '✕', (board.connected || board.demo) ? 'unsafe' : 'idle', (board.connected || board.demo) ? 'fault' : 'idle', true);
+
+  if (s.FAULT === '1') setPill('stFault', '✕', 'latched', 'fault', true);
+  else setPill('stFault', '✓', 'clear', 'idle', true);
+}
+
+function currentRev() {
+  if (!(board.connected || board.demo)) return '';
+  const rev = board.status && board.status.REV;
+  return rev && rev !== '?' ? rev : '';
+}
+
+function activeReleases() {
+  return board.demo ? SequencerCore.DEMO_RELEASES : catalog;
+}
+
+function setCatalogNotice(text) {
+  $('catalogNotice').textContent = text || '';
+}
+
+function clearFlashProgress() {
+  $('flashProgress').value = 0;
+  $('flashStatus').textContent = '';
+  if (!localImage) $('hexInfo').textContent = 'No HEX selected.';
+}
+
+function updateFlashButtons() {
+  const canFlash = (board.connected || board.demo) && !board.flashing;
+  $('flashSelected').disabled = !canFlash || !selectedTag;
+  $('flashBtn').disabled = !localImage || !canFlash;
+  $('checkNow').disabled = !!board.flashing;
+}
+
+function showReleaseDetail(row) {
+  if (!row) {
+    $('relNotes').textContent = releaseView.rows.length
+      ? 'Hover a version to read what changed.'
+      : 'No versions to show.';
+    $('relMeta').textContent = '';
+    $('relStatus').textContent = '';
+    return;
+  }
+  $('relNotes').textContent = row.notes || 'No notes were published with this release.';
+  $('relMeta').textContent = row.date + ' · ' + row.bytes + '-byte file · SHA-256 ' + row.sha256;
+  $('relStatus').textContent = SequencerCore.describeSelection(row.status, releaseView.connected, releaseView.matched);
+}
+
+function markSelected() {
+  const rows = $('relList').querySelectorAll('.rel-row');
+  rows.forEach((el) => {
+    const on = el.dataset.tag === selectedTag;
+    el.classList.toggle('sel', on);
+    el.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+}
+
+function selectRelease(tag) {
+  selectedTag = tag;
+  hoverTag = '';
+  markSelected();
+  const row = releaseView.rows.find((entry) => entry.tag === tag);
+  showReleaseDetail(row);
+  updateFlashButtons();
+}
+
+function paintReleaseRows(view) {
+  const list = $('relList');
+  list.replaceChildren();
+  hoverTag = '';
+  if (!view.rows.length) {
+    const empty = document.createElement('div');
+    empty.className = 'rel-empty';
+    empty.textContent = 'No published versions.';
+    list.appendChild(empty);
+    selectedTag = '';
+    return;
+  }
+  if (!view.rows.some((entry) => entry.tag === selectedTag)) {
+    const newer = view.rows.find((entry) => entry.status === 'available');
+    selectedTag = (newer || view.rows[0]).tag;
+  }
+  view.rows.forEach((row) => {
+    const el = document.createElement('div');
+    el.className = 'rel-row';
+    el.tabIndex = 0;
+    el.dataset.tag = row.tag;
+    el.setAttribute('role', 'option');
+    const tag = document.createElement('span');
+    tag.textContent = row.tag;
+    const date = document.createElement('span');
+    date.textContent = row.date;
+    const mark = document.createElement('span');
+    mark.className = 'mark ' + (row.status === 'this copy' ? 'current' : row.status === 'older' ? 'older' : 'available');
+    mark.textContent = row.status;
+    el.append(tag, date, mark);
+    el.addEventListener('mouseenter', () => {
+      hoverTag = row.tag;
+      showReleaseDetail(row);
+    });
+    el.addEventListener('focus', () => showReleaseDetail(row));
+    el.addEventListener('click', () => selectRelease(row.tag));
+    el.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        selectRelease(row.tag);
+      }
+    });
+    list.appendChild(el);
+  });
+  markSelected();
+}
+
+function onReleaseListLeave() {
+  hoverTag = '';
+  const row = releaseView.rows.find((entry) => entry.tag === selectedTag);
+  showReleaseDetail(row);
+}
+
+function renderReleaseList() {
+  const list = $('relList');
+  if (!list) return;
+  const view = SequencerCore.classifyReleases(activeReleases(), currentRev());
+  releaseView = view;
+  const key = view.rows.map((row) => row.tag + '\t' + row.status).join('\n') + (board.demo ? '\tdemo' : '\tlive');
+  if (key !== catalogViewKey) {
+    catalogViewKey = key;
+    paintReleaseRows(view);
+    showReleaseDetail(view.rows.find((row) => row.tag === selectedTag));
+  }
+  updateFlashButtons();
+}
+
+async function fetchFirst(urls) {
+  let notice = 'Could not reach GitHub. Nothing was flashed.';
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) {
+        notice = 'Could not read the firmware catalog (' + res.status + '). Nothing was flashed.';
+        continue;
+      }
+      return res;
+    } catch (err) {
+      notice = 'Could not reach GitHub. Nothing was flashed.';
+    }
+  }
+  throw new Error(notice);
+}
+
+async function loadCatalog(manual) {
+  if (board.demo) {
+    catalogViewKey = '';
+    renderReleaseList();
+    if (manual) setCatalogNotice('Demo versions loaded. Nothing was flashed.');
+    return;
+  }
+  if (!catalog.length) setCatalogNotice('Looking for published firmware…');
+  try {
+    const res = await fetchFirst(SequencerCore.catalogUrls('manifest.json'));
+    catalog = SequencerCore.parseManifest(await res.text());
+    catalogState = catalog.length ? 'ready' : 'empty';
+    catalogViewKey = '';
+    renderReleaseList();
+    if (!catalog.length) setCatalogNotice('No firmware releases are published yet.');
+    else if (manual) setCatalogNotice('Firmware list updated. Nothing was flashed.');
+    else setCatalogNotice('');
+  } catch (err) {
+    catalogState = catalog.length ? catalogState : 'offline';
+    if (manual || !catalog.length) setCatalogNotice(err.message);
+  }
+}
+
+async function flashSelected() {
+  const row = releaseView.rows.find((entry) => entry.tag === selectedTag);
+  if (!row || board.flashing) return;
+  if (!board.demo && row.status === 'older') {
+    const go = window.confirm('This version is older than the firmware on the board. Flash it anyway?');
+    if (!go) return;
+  }
+  try {
+    let bytes;
+    if (board.demo) {
+      if (!row.hex) throw new Error('This demo version has no sample HEX.');
+      bytes = new TextEncoder().encode(row.hex);
+      $('flashStatus').textContent = 'Checking ' + row.tag + '…';
+    } else {
+      $('flashStatus').textContent = 'Downloading ' + row.file + '…';
+      const res = await fetchFirst(SequencerCore.catalogUrls(row.file));
+      bytes = new Uint8Array(await res.arrayBuffer());
+    }
+    const image = await SequencerCore.verifyFirmwareBytes(bytes, row.sha256);
+    $('hexInfo').textContent = row.tag + ' checked: ' + image.size + ' bytes from 0x200, SHA-256 matches.';
+    await flashImage(image, row.rev);
+  } catch (err) {
+    say(err.message, true);
+    $('flashStatus').textContent = err.message;
+  }
+}
+
+function showStatus(s) {
+  board.status = s;
+  board.proto = s.PROTO === undefined ? 0 : Number(s.PROTO);
+
+  $('vRev').textContent = s.REV || '?';
+  $('vProto').textContent = s.PROTO ? ('protocol ' + s.PROTO) : 'unknown';
+  const verdict = $('vVerdict');
+  if (board.proto === EXPECTED_PROTO) {
+    verdict.textContent = '✓ Same protocol as the page.';
+    verdict.className = 'good';
+  } else {
+    verdict.textContent = '✕ Firmware protocol ' + board.proto + ', page expects ' + EXPECTED_PROTO + '. Reload or update firmware.';
+    verdict.className = 'bad';
+  }
+
+  if (board.firstStatus) {
+    board.firstStatus = false;
+    loadForm(s);
+  }
+  renderLive();
+  renderReleaseList();
+}
+
+function loadForm(s) {
+  for (let i = 0; i < 4; i++) {
+    const parts = (s['S' + i] || '75,75,0').split(',');
+    $('tx' + i).value = parts[0];
+    $('rx' + i).value = parts[1];
+    $('pol' + i).value = parts[2] === '1' ? '1' : '0';
+  }
+  $('rtsEn').checked = s.RTSEN === '1';
+  $('ctsEn').checked = s.CTSEN === '1';
+  $('keyPol').value = s.KEYPOL === '1' ? '1' : '0';
+  $('rtsPol').value = s.RTSPOL === '1' ? '1' : '0';
+  $('timeout').value = s.TO || '120';
+  $('fsEn').checked = s.FSEN === '1';
+  $('fsPol').value = s.FSPOL === '1' ? '1' : '0';
+  $('fsGate').value = s.FSGATE || '4';
+  $('fsDeb').value = s.FSDEB || '8';
+  $('fsTo').value = s.FSTO || '1000';
+}
+
+function currentConfig() {
+  const steps = [];
+  for (let i = 0; i < 4; i++) {
+    steps.push({
+      tx: Number($('tx' + i).value),
+      rx: Number($('rx' + i).value),
+      pol: Number($('pol' + i).value),
+    });
+  }
+  return {
+    steps,
+    rts: $('rtsEn').checked ? 1 : 0,
+    cts: $('ctsEn').checked ? 1 : 0,
+    keyPolarity: Number($('keyPol').value),
+    rtsPolarity: Number($('rtsPol').value),
+    timeout: Number($('timeout').value),
+    fsEnable: $('fsEn').checked ? 1 : 0,
+    fsPolarity: Number($('fsPol').value),
+    fsGate: Number($('fsGate').value),
+    fsDebounce: Number($('fsDeb').value),
+    fsTimeout: Number($('fsTo').value),
+  };
+}
+
+function live() {
+  return board.connected || board.demo;
+}
+
+function setConnectedUi() {
+  $('conn').disabled = board.connected || board.demo || !('serial' in navigator);
+  $('demo').disabled = board.connected || board.demo;
+  $('disc').disabled = !board.connected;
+  for (const id of ['apply', 'save', 'defaults', 'boot', 'exportBtn', 'rawSend']) {
+    $(id).disabled = !live();
+  }
+  $('importFile').disabled = !live();
+  $('importHint').textContent = live()
+    ? 'Import loads the form. Press Apply to send it to the board.'
+    : 'Connect or start Demo before importing a JSON config.';
+  $('simBar').classList.toggle('on', board.demo);
+  renderLive();
+  renderReleaseList();
+}
+
+async function connect() {
+  try {
+    board.port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x0403 }] });
+  } catch (err) {
+    return;
+  }
+  try {
+    await board.port.open({ baudRate: BAUD });
+  } catch (err) {
+    say('Could not open the port: ' + err.message, true);
+    board.port = null;
+    return;
+  }
+  board.reader = board.port.readable.getReader();
+  board.writer = board.port.writable.getWriter();
+  board.connected = true;
+  board.firstStatus = true;
+  setConnectedUi();
+  readLoop();
+  say('Connected. Waiting for the board…');
+  let contact = false;
+  for (let attempt = 0; attempt < 8 && board.connected && !contact; attempt++) {
+    try {
+      await send('V', { quiet: true, timeout: 2000 });
+      contact = true;
+    } catch (err) { /* still starting */ }
+  }
+  if (!board.connected) return;
+  if (!contact) {
+    say('No reply from the board. Check that this is the sequencer firmware.', true);
+    return;
+  }
+  say('Board found.');
+  board.pollTimer = setInterval(poll, POLL_MS);
+}
+
+async function disconnect() {
+  if (!board.connected) return;
+  clearInterval(board.pollTimer);
+  board.connected = false;
+  try { await board.reader.cancel(); } catch (err) {}
+  try { board.reader.releaseLock(); } catch (err) {}
+  try { board.writer.releaseLock(); } catch (err) {}
+  try { await board.port.close(); } catch (err) {}
+  board.port = board.reader = board.writer = null;
+  board.status = null;
+  setConnectedUi();
+  $('vRev').textContent = 'not connected';
+  $('vProto').textContent = 'not connected';
+  $('vVerdict').textContent = '';
+  say('Disconnected.');
+}
+
+function poll() {
+  if (board.flashing) return;
+  if (board.demo) {
+    showStatus(parseStatus(sim.formatV()));
+    return;
+  }
+  if (!board.connected || board.inFlight) return;
+  const state = board.status && board.status.STATE;
+  if (state && state !== 'RX' && state !== 'TX') return;
+  send('V', { quiet: true, timeout: 2000 }).catch(() => {});
+}
+
+async function apply() {
+  const c = currentConfig();
+  try {
+    for (let i = 0; i < 4; i++) {
+      await send('SET STEP ' + i + ' TX ' + c.steps[i].tx);
+      await send('SET STEP ' + i + ' RX ' + c.steps[i].rx);
+      await send('SET STEP ' + i + ' POL ' + (c.steps[i].pol ? 'CLOSED' : 'OPEN'));
+    }
+    await send('SET KEY POL ' + c.keyPolarity);
+    await send('SET RTS ' + c.rts);
+    await send('SET RTS POL ' + c.rtsPolarity);
+    await send('SET CTS ' + c.cts);
+    await send('SET TIMEOUT ' + c.timeout);
+    await send('SET FS ENABLE ' + c.fsEnable);
+    await send('SET FS POL ' + c.fsPolarity);
+    await send('SET FS STEP ' + c.fsGate);
+    await send('SET FS DEB ' + c.fsDebounce);
+    await send('SET FS TO ' + c.fsTimeout);
+    say('Applied. Press Save to keep these settings at power-up.');
+  } catch (err) {
+    say('The board said: ' + err.message, true);
+  }
+}
+
+async function save() {
+  try {
+    await send('SAVE');
+    say('Saved to EEPROM.');
+  } catch (err) {
+    say('The board said: ' + err.message, true);
+  }
+}
+
+async function defaults() {
+  try {
+    const reply = await send('DEFAULTS');
+    board.firstStatus = true;
+    showStatus(parseStatus(reply));
+    say('Factory defaults restored and saved.');
+  } catch (err) {
+    say('The board said: ' + err.message, true);
+  }
+}
+
+async function boot() {
+  try {
+    await send('!');
+    say('Board reset.');
+  } catch (err) {
+    say('Reset sent. Reconnect if the port dropped.');
+  }
+}
+
+function exportJson() {
+  const blob = new Blob([JSON.stringify(currentConfig(), null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'sequencer-config.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+async function importJson(file) {
+  const text = await file.text();
+  const c = JSON.parse(text);
+  for (let i = 0; i < 4; i++) {
+    $('tx' + i).value = c.steps[i].tx;
+    $('rx' + i).value = c.steps[i].rx;
+    $('pol' + i).value = String(c.steps[i].pol ? 1 : 0);
+  }
+  $('rtsEn').checked = !!c.rts;
+  $('ctsEn').checked = !!c.cts;
+  $('keyPol').value = String(c.keyPolarity ? 1 : 0);
+  $('rtsPol').value = String(c.rtsPolarity ? 1 : 0);
+  $('timeout').value = c.timeout;
+  $('fsEn').checked = !!c.fsEnable;
+  $('fsPol').value = String(c.fsPolarity ? 1 : 0);
+  $('fsGate').value = String(c.fsGate || 4);
+  $('fsDeb').value = c.fsDebounce;
+  $('fsTo').value = c.fsTimeout;
+  renderLive();
+  say('JSON loaded into the form. Press Apply to send it.');
+}
+
+const tbody = $('steps');
+for (let i = 0; i < 4; i++) {
+  const tr = document.createElement('tr');
+  tr.innerHTML = '<td>OUT ' + (i + 1) + '</td>' +
+    '<td><input type="number" id="tx' + i + '" min="0" max="255" value="75"></td>' +
+    '<td><input type="number" id="rx' + i + '" min="0" max="255" value="75"></td>' +
+    '<td><select id="pol' + i + '"><option value="0">Open on RX (closed on TX)</option><option value="1">Closed on RX (open on TX)</option></select></td>';
+  tbody.appendChild(tr);
+}
+
+function showTip(btn) {
+  hideTip();
+  const pop = document.createElement('div');
+  pop.className = 'tip-pop';
+  pop.id = 'tipPop';
+  pop.textContent = btn.getAttribute('data-tip');
+  document.body.appendChild(pop);
+  const r = btn.getBoundingClientRect();
+  const top = Math.min(window.innerHeight - pop.offsetHeight - 8, r.bottom + 6);
+  const left = Math.min(window.innerWidth - pop.offsetWidth - 8, Math.max(8, r.left));
+  pop.style.top = top + 'px';
+  pop.style.left = left + 'px';
+}
+function hideTip() {
+  const pop = $('tipPop');
+  if (pop) pop.remove();
+}
+document.querySelectorAll('.tip').forEach((btn) => {
+  btn.addEventListener('mouseenter', () => showTip(btn));
+  btn.addEventListener('focus', () => showTip(btn));
+  btn.addEventListener('click', (e) => { e.preventDefault(); showTip(btn); });
+  btn.addEventListener('mouseleave', hideTip);
+  btn.addEventListener('blur', hideTip);
+});
+
+function startDemo() {
+  board.demo = true;
+  board.connected = false;
+  board.firstStatus = true;
+  sim.cfg = SequencerCore.defaultConfig();
+  sim.rev = SequencerCore.DEMO_REV;
+  sim.keyHigh = true;
+  sim.rtsHigh = true;
+  sim.fsHigh = true;
+  $('simKey').checked = true;
+  $('simRts').checked = true;
+  $('simFs').checked = true;
+  setCatalogNotice('');
+  clearFlashProgress();
+  showStatus(parseStatus(sim.formatV()));
+  setConnectedUi();
+  clearInterval(simTimer);
+  simTimer = setInterval(() => {
+    sim.tick(Date.now());
+    showStatus(parseStatus(sim.formatV()));
+  }, 20);
+  board.pollTimer = setInterval(poll, POLL_MS);
+  say('Demo mode. No board is attached.');
+}
+
+function stopDemo() {
+  if (!board.demo) return;
+  board.demo = false;
+  clearInterval(simTimer);
+  clearInterval(board.pollTimer);
+  board.status = null;
+  setConnectedUi();
+  $('vRev').textContent = 'not connected';
+  $('vProto').textContent = 'not connected';
+  $('vVerdict').textContent = '';
+  if (catalogState === 'empty') setCatalogNotice('No firmware releases are published yet.');
+  else if (catalogState === 'offline') setCatalogNotice('Could not reach GitHub. Nothing was flashed.');
+  else setCatalogNotice('');
+  clearFlashProgress();
+  say('Demo ended.');
+}
+
+$('demo').addEventListener('click', startDemo);
+$('demoExit').addEventListener('click', stopDemo);
+$('simKey').addEventListener('change', () => { sim.keyHigh = $('simKey').checked; });
+$('simRts').addEventListener('change', () => { sim.rtsHigh = $('simRts').checked; });
+$('simFs').addEventListener('change', () => { sim.fsHigh = $('simFs').checked; });
+
+$('hexFile').addEventListener('change', async (e) => {
+  localImage = null;
+  const file = e.target.files[0];
+  if (!file) {
+    setConnectedUi();
+    return;
+  }
+  try {
+    const parsed = SequencerCore.parseIntelHex(await file.text());
+    localImage = SequencerCore.validateOptibootImage(parsed);
+    $('hexInfo').textContent = 'Optiboot image: ' + localImage.size + ' bytes, 0x200 to 0x' + localImage.end.toString(16) + '.';
+  } catch (err) {
+    $('hexInfo').textContent = err.message;
+    say(err.message, true);
+  }
+  setConnectedUi();
+});
+
+async function readExact(reader, count, timeoutMs) {
+  const out = [];
+  const start = Date.now();
+  while (out.length < count) {
+    if (Date.now() - start > timeoutMs) throw new Error('Optiboot did not answer. Install Optiboot once over UPDI; see software/INITIAL-PROGRAMMING.md.');
+    const { value, done } = await reader.read();
+    if (done) throw new Error('The serial port closed during the firmware update.');
+    for (const b of value) out.push(b);
+  }
+  return out.slice(0, count);
+}
+
+async function stkTransaction(writer, reader, packet, extra) {
+  await writer.write(packet);
+  const sync = await readExact(reader, 1, 1500);
+  if (sync[0] !== SequencerCore.STK.INSYNC) throw new Error('Optiboot lost sync.');
+  const rest = extra ? await readExact(reader, extra + 1, 1500) : await readExact(reader, 1, 1500);
+  if (rest[rest.length - 1] !== SequencerCore.STK.OK) throw new Error('Optiboot rejected a programming command.');
+  return rest.slice(0, -1);
+}
+
+async function flashImage(image, revAfterDemo) {
+  if (!image) return;
+  board.flashing = true;
+  updateFlashButtons();
+  clearInterval(board.pollTimer);
+  $('flashProgress').value = 0;
+  try {
+    if (board.demo) {
+      for (let pct = 0; pct <= 100; pct += 10) {
+        $('flashProgress').value = pct;
+        $('flashStatus').textContent = 'Demo flash ' + pct + '% (' + image.size + ' bytes).';
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      sim.rev = revAfterDemo || 'demo-flash';
+      showStatus(parseStatus(sim.formatV()));
+      say('Demo flash finished. The simulator now reports REV=' + sim.rev + '.');
+      return;
+    }
+    if (!board.port) throw new Error('Connect to the board first.');
+    try { await board.writer.write(new TextEncoder().encode('!')); } catch (err) {}
+    await new Promise((r) => setTimeout(r, 400));
+    try { await board.reader.cancel(); } catch (err) {}
+    try { board.reader.releaseLock(); } catch (err) {}
+    try { board.writer.releaseLock(); } catch (err) {}
+    try { await board.port.close(); } catch (err) {}
+    await board.port.open({ baudRate: 115200 });
+    const reader = board.port.readable.getReader();
+    const writer = board.port.writable.getWriter();
+    let synced = false;
+    for (let i = 0; i < 20 && !synced; i++) {
+      try {
+        await stkTransaction(writer, reader, SequencerCore.stkSimple(SequencerCore.STK.GET_SYNC));
+        synced = true;
+      } catch (err) {
+        await new Promise((r) => setTimeout(r, 150));
+      }
+    }
+    if (!synced) throw new Error('Optiboot did not respond at 115200 baud. Install Optiboot once over UPDI; see software/INITIAL-PROGRAMMING.md.');
+    await stkTransaction(writer, reader, SequencerCore.stkSimple(SequencerCore.STK.ENTER_PROGMODE));
+    const pages = Math.ceil(image.image.length / SequencerCore.PAGE_SIZE);
+    for (let page = 0; page < pages; page++) {
+      const addr = SequencerCore.APP_START + page * SequencerCore.PAGE_SIZE;
+      const bytes = SequencerCore.pageAt(image.image, page * SequencerCore.PAGE_SIZE);
+      await stkTransaction(writer, reader, SequencerCore.stkLoadAddress(addr));
+      await stkTransaction(writer, reader, SequencerCore.stkProgPage(bytes));
+      $('flashProgress').value = Math.round(((page + 1) / pages) * 50);
+      $('flashStatus').textContent = 'Wrote page ' + (page + 1) + ' of ' + pages + ' at 0x' + addr.toString(16) + '.';
+    }
+    for (let page = 0; page < pages; page++) {
+      const addr = SequencerCore.APP_START + page * SequencerCore.PAGE_SIZE;
+      const bytes = SequencerCore.pageAt(image.image, page * SequencerCore.PAGE_SIZE);
+      await stkTransaction(writer, reader, SequencerCore.stkLoadAddress(addr));
+      const got = await stkTransaction(writer, reader, SequencerCore.stkReadPage(), SequencerCore.PAGE_SIZE);
+      for (let i = 0; i < SequencerCore.PAGE_SIZE; i++) {
+        if (got[i] !== bytes[i]) throw new Error('Verify failed at 0x' + (addr + i).toString(16) + '.');
+      }
+      $('flashProgress').value = 50 + Math.round(((page + 1) / pages) * 50);
+      $('flashStatus').textContent = 'Verified page ' + (page + 1) + ' of ' + pages + '.';
+    }
+    await stkTransaction(writer, reader, SequencerCore.stkSimple(SequencerCore.STK.LEAVE_PROGMODE));
+    try { reader.releaseLock(); } catch (err) {}
+    try { writer.releaseLock(); } catch (err) {}
+    try { await board.port.close(); } catch (err) {}
+    await board.port.open({ baudRate: 57600 });
+    board.reader = board.port.readable.getReader();
+    board.writer = board.port.writable.getWriter();
+    board.firstStatus = true;
+    readLoop();
+    await new Promise((r) => setTimeout(r, 800));
+    await send('V', { quiet: true, timeout: 3000 });
+    say('Firmware update finished. The board reports REV=' + ((board.status && board.status.REV) || '?'));
+  } catch (err) {
+    say(err.message, true);
+    $('flashStatus').textContent = err.message;
+  } finally {
+    board.flashing = false;
+    updateFlashButtons();
+    if (board.demo || board.connected) board.pollTimer = setInterval(poll, POLL_MS);
+  }
+}
+$('relList').addEventListener('mouseleave', onReleaseListLeave);
+$('checkNow').addEventListener('click', () => loadCatalog(true));
+$('flashSelected').addEventListener('click', () => flashSelected());
+$('flashBtn').addEventListener('click', () => flashImage(localImage));
+
+$('conn').addEventListener('click', connect);
+$('disc').addEventListener('click', disconnect);
+$('apply').addEventListener('click', apply);
+$('save').addEventListener('click', save);
+$('defaults').addEventListener('click', defaults);
+$('boot').addEventListener('click', boot);
+$('exportBtn').addEventListener('click', exportJson);
+$('importFile').addEventListener('change', (e) => {
+  if (e.target.files[0]) importJson(e.target.files[0]).catch((err) => say(err.message, true));
+});
+$('rawSend').addEventListener('click', async () => {
+  try { await send($('rawCmd').value); } catch (err) { say(err.message, true); }
+});
+for (const id of ['rtsEn', 'ctsEn', 'fsEn']) {
+  $(id).addEventListener('change', renderLive);
+}
+setConnectedUi();
+loadCatalog(false);
+
+if (!('serial' in navigator)) {
+  const banner = $('banner');
+  banner.hidden = false;
+  banner.textContent = '▲ This browser cannot talk to a serial port. Open this page in Chrome or Edge. Firefox and Safari do not support Web Serial.';
+} else if (!window.isSecureContext) {
+  const banner = $('banner');
+  banner.hidden = false;
+  banner.textContent = '▲ Web Serial only works on an https:// page or a local file.';
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Add an Optiboot HEX to docs/firmware and publish a GitHub Release.
+
+--self-test checks the catalog helpers and does not touch git.
+--publish runs in GitHub Actions: it builds nothing itself, reads the
+Optiboot HEX already produced in this checkout, commits the catalog on
+main, and attaches the HEX plus SHA256SUMS to the release.
+
+The catalog commit subject ends with [skip ci]. A push made with the
+repository GITHUB_TOKEN also does not start another workflow run.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+CATALOG = ROOT / "docs" / "firmware" / "manifest.json"
+DEFAULT_HEX = ROOT / "software" / ".pio" / "build" / "ATtiny1616_optiboot" / "firmware.hex"
+TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.]+))?$")
+FILE_RE = re.compile(r"^sequencer-v\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?-optiboot\.hex$")
+APP_START = 0x200
+APP_END = 0x3FFF
+APP_LIMIT = 15872
+
+
+def version_key(tag):
+    match = TAG_RE.fullmatch(tag or "")
+    if not match:
+        return (0, 0, 0, 0, "")
+    pre = match.group(4) or ""
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3)), 0 if pre else 1, pre)
+
+
+def hex_file_name(tag):
+    if not TAG_RE.fullmatch(tag or ""):
+        raise ValueError("tag must look like v1.2.3")
+    name = "sequencer-%s-optiboot.hex" % tag
+    if not FILE_RE.fullmatch(name):
+        raise ValueError("unexpected firmware file name")
+    return name
+
+
+def commit_message(tag):
+    return "Add sequencer %s to the firmware catalog [skip ci]" % tag
+
+
+def load_manifest(path):
+    if not path.exists():
+        return []
+    data = json.loads(path.read_text(encoding="utf-8"))
+    releases = data.get("releases") if isinstance(data, dict) else None
+    if not isinstance(releases, list):
+        raise ValueError("firmware catalog has no release list")
+    return releases
+
+
+def save_manifest(path, releases):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps({"releases": releases}, indent=2) + "\n"
+    path.write_text(text, encoding="utf-8")
+
+
+def upsert_release(releases, entry):
+    kept = [item for item in releases if item.get("tag") != entry["tag"]]
+    kept.append(entry)
+    kept.sort(key=lambda item: version_key(item.get("tag")), reverse=True)
+    return kept
+
+
+def _hex_byte(line, index):
+    try:
+        return int(line[index:index + 2], 16)
+    except ValueError as exc:
+        raise ValueError("Intel HEX has a non-hex character") from exc
+
+
+def check_optiboot_hex(text):
+    """Reject a HEX that does not start at 0x200 or exceed the application area."""
+    base = 0
+    min_addr = None
+    max_addr = None
+    saw_eof = False
+    for line_no, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line:
+            continue
+        if not line.startswith(":"):
+            raise ValueError("Intel HEX line %d does not start with ':'" % line_no)
+        if len(line) < 11 or (len(line) % 2) != 1:
+            raise ValueError("Intel HEX line %d has the wrong length" % line_no)
+        count = _hex_byte(line, 1)
+        addr = (_hex_byte(line, 3) << 8) | _hex_byte(line, 5)
+        kind = _hex_byte(line, 7)
+        if len(line) != 11 + count * 2:
+            raise ValueError("Intel HEX line %d length does not match its byte count" % line_no)
+        total = count + (addr >> 8) + (addr & 0xFF) + kind
+        data = []
+        for i in range(count):
+            value = _hex_byte(line, 9 + i * 2)
+            data.append(value)
+            total += value
+        checksum = _hex_byte(line, 9 + count * 2)
+        if ((total + checksum) & 0xFF) != 0:
+            raise ValueError("Intel HEX line %d has a bad checksum" % line_no)
+        if kind == 0x00:
+            for i in range(len(data)):
+                here = base + addr + i
+                if min_addr is None or here < min_addr:
+                    min_addr = here
+                if max_addr is None or here > max_addr:
+                    max_addr = here
+        elif kind == 0x01:
+            saw_eof = True
+        elif kind == 0x02:
+            if len(data) != 2:
+                raise ValueError("Intel HEX extended segment record is the wrong size")
+            base = ((data[0] << 8) | data[1]) << 4
+        elif kind == 0x04:
+            if len(data) != 2:
+                raise ValueError("Intel HEX extended linear record is the wrong size")
+            base = ((data[0] << 8) | data[1]) << 16
+        elif kind not in (0x03, 0x05):
+            raise ValueError("Intel HEX line %d uses an unsupported record type" % line_no)
+    if not saw_eof:
+        raise ValueError("Intel HEX file has no end-of-file record")
+    if min_addr is None:
+        raise ValueError("Intel HEX file contains no data")
+    if min_addr != APP_START:
+        raise ValueError("Optiboot image must start at 0x200 (found 0x%04X)" % min_addr)
+    if max_addr > APP_END or (max_addr - APP_START + 1) > APP_LIMIT:
+        raise ValueError("Optiboot image does not fit in 15872 bytes")
+    return max_addr - APP_START + 1
+
+
+def release_entry(tag, rev, date, blob, notes):
+    if not re.fullmatch(r"[0-9a-f]{7,40}", rev):
+        raise ValueError("rev must be a git hash")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+        raise ValueError("date must be YYYY-MM-DD")
+    name = hex_file_name(tag)
+    return {
+        "tag": tag,
+        "rev": rev,
+        "date": date,
+        "file": name,
+        "sha256": hashlib.sha256(blob).hexdigest(),
+        "bytes": len(blob),
+        "notes": notes.strip() or ("Optiboot firmware %s." % tag),
+    }
+
+
+def git(*args, check=True):
+    return subprocess.run(["git", *args], cwd=ROOT, text=True, capture_output=True, check=check)
+
+
+def tag_notes(tag):
+    result = git("for-each-ref", "refs/tags/%s" % tag, "--format=%(contents)")
+    text = result.stdout.strip()
+    if text.startswith("-----BEGIN"):
+        return "Optiboot firmware %s." % tag
+    lines = [line.strip() for line in text.splitlines() if line.strip() and not line.startswith("-----")]
+    if not lines or lines == [tag]:
+        return "Optiboot firmware %s." % tag
+    note = " ".join(lines)
+    if len(note) > 400:
+        note = note[:397].rstrip() + "..."
+    return note
+
+
+def publish(tag, hex_path):
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        raise SystemExit("Refusing to publish outside GitHub Actions.")
+    if not TAG_RE.fullmatch(tag or ""):
+        raise SystemExit("RELEASE_TAG must look like v1.2.3")
+    head = git("rev-parse", "HEAD").stdout.strip()
+    tagged = git("rev-parse", "%s^{commit}" % tag).stdout.strip()
+    if head != tagged:
+        raise SystemExit("HEAD %s is not %s (%s)" % (head, tag, tagged))
+    blob = Path(hex_path).read_bytes()
+    check_optiboot_hex(blob.decode("ascii"))
+    rev = git("rev-parse", "--short", "HEAD").stdout.strip()
+    date = git("log", "-1", "--format=%cs", "HEAD").stdout.strip()
+    entry = release_entry(tag, rev, date, blob, tag_notes(tag))
+    name = entry["file"]
+
+    git("checkout", "-B", "main", "origin/main")
+    dest = ROOT / "docs" / "firmware" / name
+    dest.write_bytes(blob)
+    releases = upsert_release(load_manifest(CATALOG), entry)
+    save_manifest(CATALOG, releases)
+
+    dirty = git("status", "--porcelain", "--", "docs/firmware").stdout.strip()
+    if dirty:
+        git("config", "user.name", "github-actions[bot]")
+        git("config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
+        git("add", "--", "docs/firmware/manifest.json", "docs/firmware/%s" % name)
+        git("commit", "-m", commit_message(tag))
+        git("push", "origin", "HEAD:main")
+        print("catalog pushed to main")
+    else:
+        print("catalog already current")
+
+    sums = tempfile.NamedTemporaryFile("w", prefix="SHA256SUMS-", delete=False)
+    try:
+        sums.write("%s  %s\n" % (entry["sha256"], name))
+        sums.close()
+        publish_github_release(tag, entry["notes"], dest, Path(sums.name))
+    finally:
+        Path(sums.name).unlink(missing_ok=True)
+    print("released %s rev %s" % (tag, rev))
+
+
+def publish_github_release(tag, notes, hex_path, sums_path):
+    view = subprocess.run(["gh", "release", "view", tag], cwd=ROOT, capture_output=True, text=True)
+    assets = [str(hex_path), str(sums_path)]
+    if view.returncode == 0:
+        subprocess.check_call(["gh", "release", "upload", tag, *assets, "--clobber"], cwd=ROOT)
+        subprocess.check_call(["gh", "release", "edit", tag, "--notes", notes], cwd=ROOT)
+    else:
+        subprocess.check_call(
+            ["gh", "release", "create", tag, *assets, "--title", tag, "--notes", notes],
+            cwd=ROOT,
+        )
+
+
+def _record(count, addr, kind, data):
+    total = count + (addr >> 8) + (addr & 0xFF) + kind
+    line = ":%02X%04X%02X" % (count, addr, kind)
+    for value in data:
+        total += value
+        line += "%02X" % value
+    return line + ("%02X" % ((~total + 1) & 0xFF))
+
+
+def self_test():
+    assert version_key("v1.2.0") > version_key("v1.1.0")
+    assert version_key("v1.1.0") > version_key("v1.1.0-rc1")
+    assert hex_file_name("v1.2.3") == "sequencer-v1.2.3-optiboot.hex"
+    try:
+        hex_file_name("../v1")
+        raise AssertionError("bad tag was accepted")
+    except ValueError:
+        pass
+    message = commit_message("v1.2.3")
+    assert message.endswith("[skip ci]")
+    assert hashlib.sha256(b"abc").hexdigest() == (
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    )
+
+    good = _record(4, 0x200, 0, [0x0C, 0x94, 0x00, 0x00]) + "\n" + _record(0, 0, 1, []) + "\n"
+    assert check_optiboot_hex(good) == 4
+    bad = _record(2, 0x000, 0, [0x01, 0x02]) + "\n" + _record(0, 0, 1, []) + "\n"
+    try:
+        check_optiboot_hex(bad)
+        raise AssertionError("UPDI image was accepted")
+    except ValueError as exc:
+        assert "0x200" in str(exc)
+
+    blob = good.encode("ascii")
+    entry = release_entry("v1.2.0", "abc1234", "2026-12-21", blob, "Newer build.")
+    older = release_entry("v0.9.0", "abc1235", "2025-01-01", blob, "Older build.")
+    again = release_entry("v1.2.0", "abc1236", "2026-12-22", blob, "Replaced build.")
+    ordered = upsert_release(upsert_release([], older), entry)
+    ordered = upsert_release(ordered, again)
+    assert [item["tag"] for item in ordered] == ["v1.2.0", "v0.9.0"]
+    assert ordered[0]["rev"] == "abc1236"
+    assert ordered[0]["sha256"] == hashlib.sha256(blob).hexdigest()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "manifest.json"
+        save_manifest(path, ordered)
+        loaded = load_manifest(path)
+        assert loaded[0]["file"] == "sequencer-v1.2.0-optiboot.hex"
+        assert loaded[0]["bytes"] == len(blob)
+    empty = ROOT / "docs" / "firmware" / "manifest.json"
+    assert load_manifest(empty) == [] or all("tag" in item for item in load_manifest(empty))
+    print("catalog self-test passed")
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description="Publish sequencer firmware into the browser catalog.")
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--publish", action="store_true")
+    args = parser.parse_args(argv)
+    if args.self_test:
+        self_test()
+        return 0
+    if args.publish:
+        tag = os.environ.get("RELEASE_TAG", "").strip()
+        hex_path = os.environ.get("HEX_PATH", str(DEFAULT_HEX))
+        publish(tag, hex_path)
+        return 0
+    parser.error("pass --self-test or --publish")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Fail if the Optiboot-linked application is larger than 15872 bytes."""
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+ELF = ROOT / "software" / ".pio" / "build" / "ATtiny1616_optiboot" / "firmware.elf"
+LIMIT = 15872
+
+def main():
+    if not ELF.exists():
+        print("missing", ELF)
+        return 1
+    size_tool = Path.home() / ".platformio/packages/toolchain-atmelavr/bin/avr-size"
+    cmd = [str(size_tool) if size_tool.exists() else "avr-size", "-A", str(ELF)]
+    out = subprocess.check_output(cmd, text=True)
+    sizes = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] in (".text", ".data", ".rodata"):
+            sizes[parts[0]] = int(parts[1])
+    used = sizes.get(".text", 0) + sizes.get(".data", 0) + sizes.get(".rodata", 0)
+    print("Optiboot application size: %d bytes (limit %d)" % (used, LIMIT))
+    if used > LIMIT:
+        print("firmware does not fit in the Optiboot application area")
+        return 1
+    hex_path = ELF.with_suffix(".hex")
+    first = None
+    for line in hex_path.read_text().splitlines():
+        if line.startswith(":") and line[7:9] == "00":
+            addr = int(line[3:7], 16)
+            if first is None or addr < first:
+                first = addr
+    print("First hex address: 0x%04X" % (first or 0))
+    if first != 0x200:
+        print("Optiboot image must start at 0x200")
+        return 1
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())

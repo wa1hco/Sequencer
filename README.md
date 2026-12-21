@@ -6,9 +6,10 @@ This repository combines the former `Tiny_Sequencer_Hardware` and `Tiny_Sequence
 
 ## Layout
 
-- `hardware/`: KiCad 8 schematic, PCB layout, footprints, datasheets and the JLCPCB production files from the December 2024 build. Open the board from `hardware/Sequencer.kicad_pro`. See `hardware/README.md`.
-- `software/`: ATtiny1616 firmware, a PlatformIO project built with VS Code. See `software/README.md`, `software/LoopStateMachine.md` and `software/Sequencer Datasheet.odt`.
-- `docs/`: notes about the combined project.
+- `hardware/`: KiCad 8 schematic, PCB layout, footprints, datasheets and the JLCPCB production files from the December 2024 build. Open the board from `hardware/Sequencer.kicad_pro`. See `hardware/README.md` and `hardware/PREAMP-FAILSAFE.md`.
+- `software/`: ATtiny1616 firmware, a PlatformIO project. See `software/README.md` and `software/LoopStateMachine.md`.
+- `docs/`: browser setup page (`docs/index.html`) and notes about the combined project.
+- `scripts/`: build, flash, and setup-page launchers. See `scripts/README.md`.
 
 ## History carried over
 
@@ -17,12 +18,18 @@ This repository combines the former `Tiny_Sequencer_Hardware` and `Tiny_Sequence
 - The older software branches `PrecisionTiming` and `SerialMenu_hpp` are kept as branches with the same names.
 - The old GitHub repositories `wa1hco/Tiny_Sequencer_Hardware` and `wa1hco/Tiny_Sequencer_Software` are unchanged.
 
-## Building the firmware
+## Build and flash
 
-```
-cd software
-pio run
-```
+Use the launchers in `scripts/`. They take no arguments.
+
+- Build: `scripts/build-firmware` or `scripts/build-firmware.bat`
+- Flash over UPDI: `scripts/flash-firmware` or `scripts/flash-firmware.bat`
+- Upload over USB after Optiboot is installed: `scripts/upload-firmware` or `scripts/upload-firmware.bat`
+- Open the setup page: `scripts/open-sequencer-ui` or `scripts/open-sequencer-ui.bat`
+
+The one-time Optiboot and fuse install is in `software/INITIAL-PROGRAMMING.md`.
+
+The setup page also works from GitHub Pages once Pages is enabled for the `docs/` folder. Released firmware is listed in `docs/firmware/manifest.json`. The page can download a release, check its SHA-256, and flash it. Pushing a `v*` tag updates that catalog and publishes a GitHub Release.
 
 ## License
 

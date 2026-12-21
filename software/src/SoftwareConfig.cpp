@@ -1,111 +1,97 @@
-
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <Arduino.h>
 #include <EEPROM.h>
-#include <CRC16.h>
-#include <CRC.h>
 
 #include "Config.h"
+#include "ConfigStore.h"
 #include "SoftwareConfig.h"
 #include "HardwareConfig.h"
 #include "Global.h"
 
-// Config structure functions
-// read, write, put, verify, print
-
-// Read Config from EEPROM
-sConfig_t GetConfig(uint8_t address) {
-  sConfig_t EEConf;
-  EEPROM.get(address, EEConf);
-  return EEConf;
+sConfig_t LoadConfigFromEeprom() {
+  uint8_t image[sizeof(sConfig_t)];
+  for (uint8_t i = 0; i < sizeof(image); i++) {
+    image[i] = EEPROM.read(i);
+  }
+  sConfig_t cfg;
+  bool rewrite = ConfigDecodeEeprom(image, sizeof(image), cfg);
+  if (rewrite) {
+    PutConfig(0, cfg);
+  }
+  return cfg;
 }
 
-// Update Config in EEPROM
-// compare new config with eeprom and update bytes as necessary
+sConfig_t GetConfig(uint8_t address) {
+  (void)address;
+  return LoadConfigFromEeprom();
+}
+
 void PutConfig(uint8_t address, sConfig_t EEConf) {
-  // update the CRC
-  EEConf.CRC16 = CalcCRC(EEConf);
+  ConfigSanitize(EEConf);
   EEPROM.put(address, EEConf);
-  return;
 }
 
 bool isConfigValid(sConfig_t Config) {
-  uint16_t CRCTest = CalcCRC(Config);
-  return (CRCTest == Config.CRC16);
+  return ConfigValid(Config);
 }
 
 uint16_t CalcCRC(sConfig_t Config) {
-  return calcCRC16((uint8_t*) &Config, sizeof(Config) - sizeof(Config.CRC16));
+  return ConfigCrc(Config);
 }
 
-// Default configuration, executed from Setup(), if necessary
-// User defines contact closure state when in Rx mode not keyed
-// User defines the step timing per the data sheet for the relay
-// delays specifiec in msec after key asserted
 sConfig_t InitDefaultConfig() {
-  sConfig_t Config;
-  Config.Step[0].RxPolarity = OPEN;    // closed on Tx, open on Rx, closed by driving pin high
-  Config.Step[0].Tx_msec    = 75;           // msec relay assert time
-  Config.Step[0].Rx_msec    = 75;           // msec relay release time
-  Config.Step[1].RxPolarity = OPEN;
-  Config.Step[1].Tx_msec    = 75;
-  Config.Step[1].Rx_msec    = 75;
-  Config.Step[2].RxPolarity = OPEN;
-  Config.Step[2].Tx_msec    = 75;
-  Config.Step[2].Rx_msec    = 75;
-  Config.Step[3].RxPolarity = OPEN;
-  Config.Step[3].Tx_msec    = 75;
-  Config.Step[3].Rx_msec    = 75;
-  Config.RTSEnable          = false;        // RTS UP to key Tx
-  Config.CTSEnable          = false;        // CTS UP on ready to modulate
-  Config.Timeout            = 120;          // sec, 0 means disabled
-  Config.CRC16              = CalcCRC(Config);
-
-  PrintConfig(Config);
-  return Config;
+  sConfig_t cfg;
+  ConfigSetDefaults(cfg);
+  PrintConfig(cfg);
+  return cfg;
 }
 
-// pretty print the memory configuration on serial port
 void PrintConfig(sConfig_t Config) {
-  Serial.println("\nTiny Sequencer, (c) wa1hco, V0.5, Creative Commons");
-  for(int ii = 0; ii < 4; ii++) {
-    char Polarity_str[15] = "              ";
-    if (Config.Step[ii].RxPolarity == OPEN) {
-      strcpy(Polarity_str, "OPEN on RX");
-    } else {
-      strcpy(Polarity_str, "CLOSED on RX");
-    }
-    snprintf(Msg, 80, "Step %d, Contacts %s, TX delay %d, RX delay %d", ii, Polarity_str, Config.Step[ii].Tx_msec, Config.Step[ii].Rx_msec);
-    Serial.println(Msg);
-  }
-
-  Serial.print("RTS   ");
-  if (Config.RTSEnable == true){
-    Serial.print("Enabled, ");
-  } else {
-    Serial.print("Disabled, ");
-  }
+  Serial.print(F("\nTiny Sequencer, (c) wa1hco, V0.6, REV="));
+#ifdef GIT_REV
+  Serial.print(F(GIT_REV));
+#if GIT_DIRTY
+  Serial.print(F("-dirty"));
+#endif
+#else
+  Serial.print(F("unknown"));
+#endif
   Serial.println();
 
-  Serial.print("CTS   ");
-  if (Config.CTSEnable == true){
-    Serial.print("Enabled");
-  } else {
-    Serial.print("Disabled");
-  }
-  Serial.println();
-
-  Serial.print("Tx Timer ");
-  uint16_t Timeout = Config.Timeout;
-  if (Timeout == 0) {
-    Serial.println("Disabled");
-  } else {
-    Serial.print(Timeout);
-    Serial.println(" sec");
+  for (int ii = 0; ii < 4; ii++) {
+    Serial.print(F("Step "));
+    Serial.print(ii);
+    Serial.print(F(", Contacts "));
+    Serial.print(Config.Step[ii].RxPolarity == OPEN ? F("OPEN on RX") : F("CLOSED on RX"));
+    Serial.print(F(", TX delay "));
+    Serial.print(Config.Step[ii].Tx_msec);
+    Serial.print(F(", RX delay "));
+    Serial.println(Config.Step[ii].Rx_msec);
   }
 
-  // DEBUG
-  Serial.print("CRC ");
-  Serial.print(Config.CRC16, HEX);
-  Serial.println();
+  Serial.print(F("KEY   "));
+  Serial.println(Config.keyPolarity == POLARITY_ACTIVE_HIGH ? F("active high") : F("active low"));
+  Serial.print(F("RTS   "));
+  Serial.print(Config.RTSEnable ? F("Enabled, ") : F("Disabled, "));
+  Serial.println(Config.rtsPolarity == POLARITY_ACTIVE_HIGH ? F("active high") : F("active low"));
+  Serial.print(F("CTS   "));
+  Serial.println(Config.CTSEnable ? F("Enabled") : F("Disabled"));
+  Serial.print(F("Tx Timer "));
+  if (Config.Timeout == 0) {
+    Serial.println(F("Disabled"));
+  } else {
+    Serial.print(Config.Timeout);
+    Serial.println(F(" sec"));
+  }
 
-} // PrintConfig()
+  Serial.print(F("Fail-safe "));
+  Serial.println(Config.fsEnable ? F("Enabled") : F("Disabled"));
+  Serial.print(F("FS polarity "));
+  Serial.println(Config.fsPolarity == FS_POLARITY_OPEN_SAFE ? F("active high") : F("active low"));
+  Serial.print(F("FS gate step "));
+  Serial.println(Config.fsGateStep);
+  Serial.print(F("FS debounce ms "));
+  Serial.println(Config.fsDebounceMs);
+  Serial.print(F("FS wait ms "));
+  Serial.println(Config.fsTimeoutMs);
+}

@@ -1,7 +1,14 @@
 This sequencer software is a program for use with the ATTiny1616 
-microcontroller, copyright 2024 by jeff millar, wa1hco.  The software is 
-licensed under the Creative Commons Share and Attribute license.  The development 
-environment is VS Code...it just ended up too big for the Arduino IDE.
+microcontroller, copyright 2024 by jeff millar, wa1hco. The firmware is
+GPL-3.0-or-later. Build and flash with the launchers in `scripts/`.
+
+X6 (PB4) can gate a TX step on a tower-preamp fail-safe contact. That
+feature is off by default. See `hardware/PREAMP-FAILSAFE.md`.
+
+The USB console still accepts the miniterm commands below. Chrome or Edge
+can also use `docs/index.html`, which speaks the uppercase line protocol
+(`V`, `SET ...`, `SAVE`, `DEFAULTS`). `!` or `Boot` resets into Optiboot
+when that bootloader is installed. See `software/INITIAL-PROGRAMMING.md`.
 
 The software supports one Key input and 4 contact closure outputs.
 Key input is an optoisolator diode with voltage and current limiting.

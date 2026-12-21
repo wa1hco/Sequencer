@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Fail if user-facing docs contain PYTHONPATH, python -m, or env-var instructions
+outside a Developer section."""
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+DOCS = [
+    ROOT / "README.md",
+    ROOT / "software" / "README.md",
+    ROOT / "scripts" / "README.md",
+    ROOT / "docs" / "README.md",
+    ROOT / "hardware" / "PREAMP-FAILSAFE.md",
+    ROOT / "hardware" / "README.md",
+]
+
+PATTERNS = [
+    re.compile(r"PYTHONPATH"),
+    re.compile(r"python3?\s+-m\b"),
+    re.compile(r"^\s*export\s+[A-Za-z_][A-Za-z0-9_]*="),
+    re.compile(r"^\s*set\s+[A-Za-z_][A-Za-z0-9_]*="),
+]
+
+
+def user_facing_lines(text):
+    in_dev = False
+    for i, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if stripped.lower().startswith("#") and "developer" in stripped.lower():
+            in_dev = True
+            continue
+        if in_dev and stripped.startswith("#") and "developer" not in stripped.lower():
+            in_dev = False
+        if not in_dev:
+            yield i, line
+
+
+def main():
+    errors = []
+    for path in DOCS:
+        if not path.exists():
+            errors.append("%s: missing" % path.relative_to(ROOT))
+            continue
+        text = path.read_text(encoding="utf-8")
+        for lineno, line in user_facing_lines(text):
+            for pat in PATTERNS:
+                if pat.search(line):
+                    errors.append("%s:%d: %s" % (path.relative_to(ROOT), lineno, line.strip()))
+    if errors:
+        print("doc lint failed:")
+        for err in errors:
+            print(" ", err)
+        return 1
+    print("doc lint passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

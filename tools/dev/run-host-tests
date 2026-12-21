@@ -1,0 +1,12 @@
+#!/bin/sh
+# Host unit tests for the sequencer core. No board and no PlatformIO target.
+set -eu
+root="$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)"
+out="${TMPDIR:-/tmp}/sequencer-host-tests"
+g++ -std=c++17 -Wall -Wextra -Werror -I "$root/software/include" -o "$out" \
+  "$root/software/src/Crc16.cpp" \
+  "$root/software/src/ConfigStore.cpp" \
+  "$root/software/src/SequencerCore.cpp" \
+  "$root/software/src/Protocol.cpp" \
+  "$root/software/test/host/test_host.cpp"
+"$out"
