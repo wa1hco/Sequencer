@@ -23,6 +23,7 @@ bool RTScmd();
 bool CTScmd();
 bool TimeoutCmd();
 bool FailSafeCmd();
+bool KeyPolarityCmd();
 bool InitCmd(char *Token);
 int Get_msec(char *Token);
 
@@ -124,6 +125,8 @@ void UserConfig() {
     if (TimeoutCmd()) UpdateConfig();
   } else if (CmdChar == 'f') {
     if (FailSafeCmd()) UpdateConfig();
+  } else if (CmdChar == 'k') {
+    if (KeyPolarityCmd()) UpdateConfig();
   } else if (CmdChar == 'd') {
     PrintConfig(Config);
     PrintLiveStatus();
@@ -247,6 +250,42 @@ bool RTScmd() {
     Config.RTSEnable = 0;
     return true;
   }
+  if (ArgChar == 'p') {
+    if (Tokens[2] == NULL) {
+      Serial.println(F("rts polarity: l|h"));
+      return false;
+    }
+    char p = (char)tolower(Tokens[2][0]);
+    if (p == 'l' || Tokens[2][0] == '0') {
+      Config.rtsPolarity = POLARITY_ACTIVE_LOW;
+      return true;
+    }
+    if (p == 'h' || Tokens[2][0] == '1') {
+      Config.rtsPolarity = POLARITY_ACTIVE_HIGH;
+      return true;
+    }
+    Serial.println(F("rts polarity: l|h"));
+    return false;
+  }
+  return false;
+}
+
+bool KeyPolarityCmd() {
+  char *Token = Tokens[1];
+  if (Token == NULL) {
+    Serial.println(F("key polarity: l|h"));
+    return false;
+  }
+  char p = (char)tolower(Token[0]);
+  if (p == 'l' || Token[0] == '0') {
+    Config.keyPolarity = POLARITY_ACTIVE_LOW;
+    return true;
+  }
+  if (p == 'h' || Token[0] == '1') {
+    Config.keyPolarity = POLARITY_ACTIVE_HIGH;
+    return true;
+  }
+  Serial.println(F("key polarity: l|h"));
   return false;
 }
 
@@ -410,7 +449,9 @@ void PrintLiveStatus() {
 void PrintHelp() {
   Serial.println(F("Commands: s(tep), r(ts), c(ts), t(imeout), f(ailsafe), d(isplay), h(elp)"));
   Serial.println(F("  step {0-3} {T(x) delay, R(x) delay, O(pen) on rx, C(losed) on rx}"));
+  Serial.println(F("  o/c set the RX contact; TX drives the opposite contact"));
   Serial.println(F("  rts/cts {e(nable), d(isable)}; timeout 0-255 sec, 0=off"));
+  Serial.println(F("  key l|h; rts p l|h  (active low default)"));
   Serial.println(F("  failsafe e|d; f p c|o; f s 1-4; f b msec; f w msec (0=wait while keyed)"));
   Serial.println(F("  display; Init; Boot; ! resets into Optiboot"));
   Serial.println(F("  protocol: V, SET ..., SAVE, DEFAULTS, BOOT, !"));

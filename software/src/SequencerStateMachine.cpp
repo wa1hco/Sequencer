@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SequencerStateMachine.h"
 #include "HardwareConfig.h"
+#include "ConfigStore.h"
 #include "Global.h"
 
 static SeqOutputs Outputs;
@@ -32,8 +33,8 @@ void SequencerSetOutputs() {
 
 void Sequencer() {
   SeqInputs in;
-  in.keyPin = digitalRead(KEYPIN) ? 0 : 1;
-  in.rtsPin = digitalRead(RTSPIN) ? 0 : 1;
+  in.keyPin = InputAsserted(digitalRead(KEYPIN) ? 1 : 0, Config.keyPolarity);
+  in.rtsPin = InputAsserted(digitalRead(RTSPIN) ? 1 : 0, Config.rtsPolarity);
   in.fsPinLow = digitalRead(FSPIN) ? 0 : 1;
   SeqTick(Config, in, millis(), Outputs);
   DriveOutputs();

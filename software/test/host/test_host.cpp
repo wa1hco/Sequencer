@@ -231,6 +231,41 @@ static void TestEepromLegacyMigration() {
   CHECK(out.fsGateStep == 4);
   CHECK(out.fsDebounceMs == 8);
   CHECK(out.fsTimeoutMs == 1000);
+  CHECK(out.keyPolarity == POLARITY_ACTIVE_LOW);
+  CHECK(out.rtsPolarity == POLARITY_ACTIVE_LOW);
+}
+
+static void TestEepromV2Migration() {
+  sConfigV2_t v2;
+  memset(&v2, 0, sizeof(v2));
+  v2.magic = CONFIG_MAGIC;
+  v2.version = CONFIG_VERSION_V2;
+  v2.Step[0].Tx_msec = 22;
+  v2.RTSEnable = 1;
+  v2.fsEnable = 1;
+  v2.fsGateStep = 3;
+  v2.CRC16 = ConfigCrcV2(v2);
+
+  uint8_t image[sizeof(sConfig_t)];
+  memset(image, 0xFF, sizeof(image));
+  memcpy(image, &v2, sizeof(v2));
+
+  sConfig_t out;
+  CHECK(ConfigDecodeEeprom(image, sizeof(image), out));
+  CHECK(ConfigValid(out));
+  CHECK(out.Step[0].Tx_msec == 22);
+  CHECK(out.RTSEnable == 1);
+  CHECK(out.fsEnable == 1);
+  CHECK(out.fsGateStep == 3);
+  CHECK(out.keyPolarity == POLARITY_ACTIVE_LOW);
+  CHECK(out.rtsPolarity == POLARITY_ACTIVE_LOW);
+}
+
+static void TestInputPolarity() {
+  CHECK(InputAsserted(0, POLARITY_ACTIVE_LOW) == 1);
+  CHECK(InputAsserted(1, POLARITY_ACTIVE_LOW) == 0);
+  CHECK(InputAsserted(1, POLARITY_ACTIVE_HIGH) == 1);
+  CHECK(InputAsserted(0, POLARITY_ACTIVE_HIGH) == 0);
 }
 
 static void TestEepromCurrentAndBlank() {
@@ -286,6 +321,15 @@ static void TestProtocol() {
   ProtocolHandle(line, cfg, SeqGetStatus(), "abc1234", result);
   CHECK(cfg.fsTimeoutMs == 2500);
 
+  strcpy(line, "SET KEY POL 1");
+  ProtocolHandle(line, cfg, SeqGetStatus(), "abc1234", result);
+  CHECK(cfg.keyPolarity == POLARITY_ACTIVE_HIGH);
+  CHECK(strstr(result.reply, "KEYPOL=1") != 0);
+
+  strcpy(line, "SET RTS POL 1");
+  ProtocolHandle(line, cfg, SeqGetStatus(), "abc1234", result);
+  CHECK(cfg.rtsPolarity == POLARITY_ACTIVE_HIGH);
+
   strcpy(line, "SAVE");
   ProtocolHandle(line, cfg, SeqGetStatus(), "abc1234", result);
   CHECK(result.action == PROTO_SAVE);
@@ -309,6 +353,8 @@ static void TestProtocol() {
 
 int main() {
   CHECK(sizeof(sConfigLegacy_t) == 18);
+  CHECK(sizeof(sConfigV2_t) > sizeof(sConfigLegacy_t));
+  CHECK(sizeof(sConfig_t) > sizeof(sConfigV2_t));
   TestCrcKnownVector();
   TestNormalTxRx();
   TestTimeout();
@@ -317,7 +363,9 @@ int main() {
   TestMidTxFailSafeLoss();
   TestKeyDropDuringWait();
   TestEepromLegacyMigration();
+  TestEepromV2Migration();
   TestEepromCurrentAndBlank();
+  TestInputPolarity();
   TestProtocol();
 
   printf("%d passed, %d failed\n", g_passes, g_fails);

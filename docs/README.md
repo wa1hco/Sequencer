@@ -6,6 +6,15 @@
 `scripts/open-sequencer-ui` or `scripts/open-sequencer-ui.bat`, or from
 GitHub Pages after Pages is enabled for this folder. Use Chrome or Edge.
 
+Live status groups inputs (`KEY`, `RTS`, preamp contact on X6) and outputs
+(`CTS`, step contacts 1–4). Disabled RTS, CTS, and fail-safe signals use a
+dashed muted pill. Status colors are paired with glyphs so the page stays
+readable without relying on red versus green.
+
+`KEY` and `RTS` default to active low, matching the existing wiring. Each
+can be set active high. Step `o`/`c` store the RX contact; TX drives the
+opposite contact.
+
 ## Where the files came from
 
 | Old location | Now |

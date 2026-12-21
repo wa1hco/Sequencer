@@ -96,6 +96,8 @@ void ProtocolFormatStatus(const sConfig_t &cfg, const SeqStatus &status,
   AppendKV(out, outLen, &used, " FSGATE=", cfg.fsGateStep);
   AppendKV(out, outLen, &used, " FSDEB=", cfg.fsDebounceMs);
   AppendKV(out, outLen, &used, " FSTO=", cfg.fsTimeoutMs);
+  AppendKV(out, outLen, &used, " KEYPOL=", cfg.keyPolarity);
+  AppendKV(out, outLen, &used, " RTSPOL=", cfg.rtsPolarity);
   AppendKV(out, outLen, &used, " PROTO=", PROTOCOL_VERSION);
   Append(out, outLen, &used, " REV=");
   Append(out, outLen, &used, rev ? rev : "unknown");
@@ -216,15 +218,30 @@ void ProtocolHandle(char *line, sConfig_t &cfg, const SeqStatus &status,
       ReplyErr(out, "syntax, SET STEP n TX|RX|POL v");
       return;
     }
-  } else if (TokenEq(tok[0], "RTS") || TokenEq(tok[0], "CTS")) {
-    if (!ParseU16(tok[1], &value, 1)) {
-      ReplyErr(out, "range, 0 or 1");
-      return;
-    }
-    if (TokenEq(tok[0], "RTS")) {
-      cfg.RTSEnable = (uint8_t)value;
+  } else if (TokenEq(tok[0], "RTS") || TokenEq(tok[0], "CTS") || TokenEq(tok[0], "KEY")) {
+    if (TokenEq(tok[0], "KEY") || (n >= 3 && TokenEq(tok[1], "POL"))) {
+      if (n < 3 || !TokenEq(tok[1], "POL") || !ParseU16(tok[2], &value, 1)) {
+        ReplyErr(out, "syntax, SET KEY|RTS POL 0|1");
+        return;
+      }
+      if (TokenEq(tok[0], "KEY")) {
+        cfg.keyPolarity = (uint8_t)value;
+      } else if (TokenEq(tok[0], "RTS")) {
+        cfg.rtsPolarity = (uint8_t)value;
+      } else {
+        ReplyErr(out, "syntax, SET KEY|RTS POL 0|1");
+        return;
+      }
     } else {
-      cfg.CTSEnable = (uint8_t)value;
+      if (!ParseU16(tok[1], &value, 1)) {
+        ReplyErr(out, "range, 0 or 1");
+        return;
+      }
+      if (TokenEq(tok[0], "RTS")) {
+        cfg.RTSEnable = (uint8_t)value;
+      } else {
+        cfg.CTSEnable = (uint8_t)value;
+      }
     }
   } else if (TokenEq(tok[0], "TIMEOUT")) {
     if (!ParseU16(tok[1], &value, 255)) {

@@ -10,7 +10,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sequencer setup</title>
 <style>
-  :root { color-scheme: light dark; }
+  :root {
+    color-scheme: light dark;
+    --blue: #0072b2;
+    --amber: #e69f00;
+    --vermilion: #d55e00;
+    --purple: #cc79a7;
+    --gray: #6e6e6e;
+    --ink: CanvasText;
+  }
   body { font: 16px/1.4 system-ui, sans-serif; max-width: 52rem; margin: 1.5rem auto; padding: 0 1rem; }
   h1 { font-size: 1.4rem; margin-bottom: 0.2rem; }
   h2 { font-size: 1.05rem; margin: 1.1rem 0 0.3rem; }
@@ -27,21 +35,34 @@
   dd { margin: 0; }
   table { border-collapse: collapse; width: 100%; }
   th, td { text-align: left; padding: 0.25rem 0.4rem; }
-  #banner { padding: 0.6rem 0.9rem; border-radius: 6px; background: #c332; border: 1px solid #c33; margin: 1rem 0; }
+  #banner { padding: 0.6rem 0.9rem; border-radius: 6px; background: #d55e0022; border: 2px solid var(--vermilion); margin: 1rem 0; }
   #message { min-height: 1.4em; margin: 0.4rem 0; }
-  .bad { color: #c33; }
-  .good { color: #3a3; }
-  .warn { color: #b60; }
+  .bad { color: var(--vermilion); font-weight: 600; }
+  .good { color: var(--blue); font-weight: 600; }
+  .warn { color: #8a5a00; font-weight: 600; }
   #log { height: 12rem; overflow-y: auto; border: 1px solid #8886; border-radius: 6px; padding: 0.4rem 0.6rem;
          font: 13px/1.35 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; }
-  #log .tx { color: #38c; }
-  #log .ok { color: #3a3; }
-  #log .bad { color: #c33; }
+  #log .tx { color: var(--blue); }
+  #log .ok { color: var(--blue); }
+  #log .bad { color: var(--vermilion); }
   details { margin: 0.6rem 0; }
   summary { cursor: pointer; font-weight: 600; }
-  .pill { display: inline-block; min-width: 4.5rem; padding: 0.1rem 0.45rem; border-radius: 999px; background: #8883; }
-  .pill.on { background: #3a34; }
-  .pill.bad { background: #c334; }
+  .status-line { display: flex; flex-wrap: wrap; gap: 0.35rem 0.7rem; align-items: center; margin: 0.25rem 0; }
+  .sig { display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.82rem; }
+  .tag { font: 700 0.65rem/1 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 0.04em;
+         border: 1px solid #8888; border-radius: 3px; padding: 0.08rem 0.22rem; color: var(--gray); }
+  .tag.in { border-color: var(--blue); color: var(--blue); }
+  .tag.out { border-color: var(--purple); color: var(--purple); }
+  .pill { display: inline-block; min-width: 0; padding: 0.02rem 0.32rem; border-radius: 999px;
+          font: 600 0.75rem/1.25 ui-monospace, Menlo, Consolas, monospace; border: 1.5px solid var(--gray);
+          background: transparent; color: var(--ink); }
+  .pill.en.idle { border-style: solid; border-color: var(--gray); color: var(--gray); }
+  .pill.en.active { border-style: solid; border-width: 2px; border-color: var(--blue); color: var(--blue); background: #0072b218; }
+  .pill.en.wait { border-style: solid; border-width: 2px; border-color: var(--amber); color: #8a5a00; background: #e69f0022; }
+  .pill.en.fault { border-style: solid; border-width: 2.5px; border-color: var(--vermilion); color: var(--vermilion); background: #d55e0018; }
+  .pill.off { border-style: dashed; border-color: #999; color: #888; background: transparent; opacity: 0.72; }
+  .sig.off .tag { border-style: dashed; color: #888; border-color: #aaa; }
+  small.hint { display: block; margin-top: 0.35rem; }
 </style>
 </head>
 <body>
@@ -66,37 +87,53 @@
 
 <fieldset>
   <legend>Live status</legend>
-  <div class="row">
-    <span>State <span class="pill" id="stState">–</span></span>
-    <span>KEY <span class="pill" id="stKey">–</span></span>
-    <span>RTS <span class="pill" id="stRts">–</span></span>
-    <span>CTS <span class="pill" id="stCts">–</span></span>
-    <span>Preamp contact <span class="pill" id="stFs">–</span></span>
-    <span>Fault <span class="pill" id="stFault">–</span></span>
+  <div class="status-line" id="statusCore">
+    <span class="sig"><span class="tag">SEQ</span> State <span class="pill" id="stState">– idle</span></span>
+    <span class="sig" id="sigKey"><span class="tag in">IN</span> KEY <span class="pill" id="stKey">– open</span></span>
+    <span class="sig" id="sigRts"><span class="tag in">IN</span> RTS <span class="pill" id="stRts">– disabled</span></span>
+    <span class="sig" id="sigCts"><span class="tag out">OUT</span> CTS <span class="pill" id="stCts">– disabled</span></span>
+    <span class="sig"><span class="tag">SEQ</span> Fault <span class="pill" id="stFault">✓ clear</span></span>
   </div>
+  <div class="status-line">
+    <span class="sig" id="sigFs"><span class="tag in">IN</span> Preamp contact (X6) <span class="pill" id="stFs">– disabled</span></span>
+  </div>
+  <small class="hint">Inputs: KEY, RTS, preamp contact on X6. Outputs: CTS and step contacts 1–4. Dashed pills are disabled in the current form.</small>
 </fieldset>
 
 <fieldset>
-  <legend>Step delays and polarity</legend>
+  <legend>Step outputs (1–4)</legend>
   <table>
-    <thead><tr><th>Step</th><th>TX delay (ms)</th><th>RX delay (ms)</th><th>RX contact</th></tr></thead>
+    <thead><tr><th>Output step</th><th>TX delay (ms)</th><th>RX delay (ms)</th><th>RX contact (TX is the opposite)</th></tr></thead>
     <tbody id="steps"></tbody>
   </table>
   <div class="row">
-    <label><input type="checkbox" id="rtsEn"> RTS keying</label>
-    <label><input type="checkbox" id="ctsEn"> CTS ready</label>
-    <label>TX timeout <input type="number" id="timeout" min="0" max="255"> s (0 = off)</label>
+    <label>KEY polarity (input)
+      <select id="keyPol">
+        <option value="0" selected>active low</option>
+        <option value="1">active high</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="rtsEn"> RTS keying (input)</label>
+    <label>RTS polarity
+      <select id="rtsPol">
+        <option value="0" selected>active low</option>
+        <option value="1">active high</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="ctsEn"> CTS ready (output)</label>
+    <label>TX timeout <input type="number" id="timeout" min="0" max="255" value="120"> s (0 = off)</label>
   </div>
+  <small class="hint">Step <code>o</code>/<code>c</code> store the RX contact. Open on RX means the contact closes on TX. Closed on RX means the contact opens on TX.</small>
 </fieldset>
 
 <fieldset>
-  <legend>Tower preamp fail-safe</legend>
-  <div class="row"><label><input type="checkbox" id="fsEn"> Enable fail-safe gate on X6 (PB4)</label></div>
+  <legend>Tower preamp fail-safe (input on X6 / PB4)</legend>
+  <div class="row"><label><input type="checkbox" id="fsEn"> Enable fail-safe gate</label></div>
   <div class="row">
     <label>Safe when
       <select id="fsPol">
-        <option value="0">closed to ground</option>
-        <option value="1">open</option>
+        <option value="0">closed to ground / active low</option>
+        <option value="1">open / active high</option>
       </select>
     </label>
     <label>Gate TX step
@@ -106,8 +143,8 @@
     </label>
   </div>
   <div class="row">
-    <label>Debounce <input type="number" id="fsDeb" min="0" max="255"> ms</label>
-    <label>Wait timeout <input type="number" id="fsTo" min="0" max="65535"> ms (0 = wait while keyed)</label>
+    <label>Debounce <input type="number" id="fsDeb" min="0" max="255" value="8"> ms</label>
+    <label>Wait timeout <input type="number" id="fsTo" min="0" max="65535" value="1000"> ms (0 = wait while keyed)</label>
   </div>
   <small>Leave this disabled unless a tower preamp fail-safe contact is wired through the surge-protected X6 interface.</small>
 </fieldset>
@@ -125,8 +162,9 @@
   </div>
   <div class="row">
     <button id="exportBtn" disabled>Export JSON</button>
-    <label>Import JSON <input type="file" id="importFile" accept="application/json"></label>
+    <label>Import JSON <input type="file" id="importFile" accept="application/json" disabled></label>
   </div>
+  <small class="hint" id="importHint">Connect to the board before importing a JSON config.</small>
   <h2>Raw serial console</h2>
   <div class="row">
     <input type="text" id="rawCmd" placeholder="V" style="flex:1">
@@ -140,7 +178,7 @@
 <script>
 'use strict';
 
-const PAGE_VERSION = '1';
+const PAGE_VERSION = '2';
 const EXPECTED_PROTO = 1;
 const BAUD = 57600;
 const POLL_MS = 1000;
@@ -240,30 +278,75 @@ function send(command, options) {
   return result;
 }
 
-function pill(id, text, on, bad) {
+function setPill(id, glyph, label, kind, enabled) {
   const el = $(id);
-  el.textContent = text;
-  el.className = 'pill' + (bad ? ' bad' : on ? ' on' : '');
+  el.textContent = glyph + ' ' + label;
+  el.className = 'pill ' + (enabled ? ('en ' + kind) : 'off');
+}
+
+function setSigEnabled(id, enabled) {
+  $(id).classList.toggle('off', !enabled);
+}
+
+function enabledFlags() {
+  return {
+    rts: $('rtsEn').checked,
+    cts: $('ctsEn').checked,
+    fs: $('fsEn').checked,
+  };
+}
+
+function renderLive() {
+  const s = board.status || {};
+  const en = enabledFlags();
+  const state = s.STATE || '';
+  if (!board.connected || !state) {
+    setPill('stState', '–', 'idle', 'idle', true);
+  } else if (state === 'TX') {
+    setPill('stState', '●', 'TX', 'active', true);
+  } else if (state === 'WAIT_FS') {
+    setPill('stState', '▲', 'WAIT_FS', 'wait', true);
+  } else if (state === 'RX') {
+    setPill('stState', '–', 'RX', 'idle', true);
+  } else {
+    setPill('stState', '▲', state, 'wait', true);
+  }
+
+  setSigEnabled('sigKey', true);
+  if (s.KEY === '1') setPill('stKey', '●', 'keyed', 'active', true);
+  else setPill('stKey', '–', board.connected ? 'open' : 'idle', 'idle', true);
+
+  setSigEnabled('sigRts', en.rts);
+  if (!en.rts) setPill('stRts', '–', 'disabled', 'idle', false);
+  else if (s.RTS === '1') setPill('stRts', '●', 'up', 'active', true);
+  else setPill('stRts', '–', 'down', 'idle', true);
+
+  setSigEnabled('sigCts', en.cts);
+  if (!en.cts) setPill('stCts', '–', 'disabled', 'idle', false);
+  else if (s.CTS === '1') setPill('stCts', '✓', 'ready', 'active', true);
+  else setPill('stCts', '–', 'wait', 'idle', true);
+
+  setSigEnabled('sigFs', en.fs);
+  if (!en.fs) setPill('stFs', '–', 'disabled', 'idle', false);
+  else if (s.FSAFE === '1') setPill('stFs', '✓', 'safe', 'active', true);
+  else setPill('stFs', '✕', board.connected ? 'unsafe' : 'idle', board.connected ? 'fault' : 'idle', true);
+
+  if (s.FAULT === '1') setPill('stFault', '✕', 'latched', 'fault', true);
+  else setPill('stFault', '✓', 'clear', 'idle', true);
 }
 
 function showStatus(s) {
   board.status = s;
   board.proto = s.PROTO === undefined ? 0 : Number(s.PROTO);
-  pill('stState', s.STATE || '–', s.STATE === 'TX', s.STATE === 'WAIT_FS');
-  pill('stKey', s.KEY === '1' ? 'keyed' : 'open', s.KEY === '1');
-  pill('stRts', s.RTS === '1' ? 'up' : 'down', s.RTS === '1');
-  pill('stCts', s.CTS === '1' ? 'ready' : 'wait', s.CTS === '1');
-  pill('stFs', s.FSAFE === '1' ? 'safe' : 'unsafe', s.FSAFE === '1', s.FSEN === '1' && s.FSAFE !== '1');
-  pill('stFault', s.FAULT === '1' ? 'latched' : 'clear', false, s.FAULT === '1');
 
   $('vRev').textContent = s.REV || '?';
   $('vProto').textContent = s.PROTO ? ('protocol ' + s.PROTO) : 'unknown';
   const verdict = $('vVerdict');
   if (board.proto === EXPECTED_PROTO) {
-    verdict.textContent = 'Same protocol as the page.';
+    verdict.textContent = '✓ Same protocol as the page.';
     verdict.className = 'good';
   } else {
-    verdict.textContent = 'Firmware protocol ' + board.proto + ', page expects ' + EXPECTED_PROTO + '. Reload or update firmware.';
+    verdict.textContent = '✕ Firmware protocol ' + board.proto + ', page expects ' + EXPECTED_PROTO + '. Reload or update firmware.';
     verdict.className = 'bad';
   }
 
@@ -271,6 +354,7 @@ function showStatus(s) {
     board.firstStatus = false;
     loadForm(s);
   }
+  renderLive();
 }
 
 function loadForm(s) {
@@ -282,7 +366,9 @@ function loadForm(s) {
   }
   $('rtsEn').checked = s.RTSEN === '1';
   $('ctsEn').checked = s.CTSEN === '1';
-  $('timeout').value = s.TO || '0';
+  $('keyPol').value = s.KEYPOL === '1' ? '1' : '0';
+  $('rtsPol').value = s.RTSPOL === '1' ? '1' : '0';
+  $('timeout').value = s.TO || '120';
   $('fsEn').checked = s.FSEN === '1';
   $('fsPol').value = s.FSPOL === '1' ? '1' : '0';
   $('fsGate').value = s.FSGATE || '4';
@@ -303,6 +389,8 @@ function currentConfig() {
     steps,
     rts: $('rtsEn').checked ? 1 : 0,
     cts: $('ctsEn').checked ? 1 : 0,
+    keyPolarity: Number($('keyPol').value),
+    rtsPolarity: Number($('rtsPol').value),
     timeout: Number($('timeout').value),
     fsEnable: $('fsEn').checked ? 1 : 0,
     fsPolarity: Number($('fsPol').value),
@@ -318,6 +406,11 @@ function setConnectedUi() {
   for (const id of ['apply', 'save', 'defaults', 'boot', 'exportBtn', 'rawSend']) {
     $(id).disabled = !board.connected;
   }
+  $('importFile').disabled = !board.connected;
+  $('importHint').textContent = board.connected
+    ? 'Import loads the form. Press Apply to send it to the board.'
+    : 'Connect to the board before importing a JSON config.';
+  renderLive();
 }
 
 async function connect() {
@@ -388,7 +481,9 @@ async function apply() {
       await send('SET STEP ' + i + ' RX ' + c.steps[i].rx);
       await send('SET STEP ' + i + ' POL ' + (c.steps[i].pol ? 'CLOSED' : 'OPEN'));
     }
+    await send('SET KEY POL ' + c.keyPolarity);
     await send('SET RTS ' + c.rts);
+    await send('SET RTS POL ' + c.rtsPolarity);
     await send('SET CTS ' + c.cts);
     await send('SET TIMEOUT ' + c.timeout);
     await send('SET FS ENABLE ' + c.fsEnable);
@@ -450,22 +545,25 @@ async function importJson(file) {
   }
   $('rtsEn').checked = !!c.rts;
   $('ctsEn').checked = !!c.cts;
+  $('keyPol').value = String(c.keyPolarity ? 1 : 0);
+  $('rtsPol').value = String(c.rtsPolarity ? 1 : 0);
   $('timeout').value = c.timeout;
   $('fsEn').checked = !!c.fsEnable;
   $('fsPol').value = String(c.fsPolarity ? 1 : 0);
   $('fsGate').value = String(c.fsGate || 4);
   $('fsDeb').value = c.fsDebounce;
   $('fsTo').value = c.fsTimeout;
+  renderLive();
   say('JSON loaded into the form. Press Apply to send it.');
 }
 
 const tbody = $('steps');
 for (let i = 0; i < 4; i++) {
   const tr = document.createElement('tr');
-  tr.innerHTML = '<td>' + (i + 1) + '</td>' +
+  tr.innerHTML = '<td>OUT ' + (i + 1) + '</td>' +
     '<td><input type="number" id="tx' + i + '" min="0" max="255" value="75"></td>' +
     '<td><input type="number" id="rx' + i + '" min="0" max="255" value="75"></td>' +
-    '<td><select id="pol' + i + '"><option value="0">open</option><option value="1">closed</option></select></td>';
+    '<td><select id="pol' + i + '"><option value="0">Open on RX (closed on TX)</option><option value="1">Closed on RX (open on TX)</option></select></td>';
   tbody.appendChild(tr);
 }
 
@@ -482,16 +580,19 @@ $('importFile').addEventListener('change', (e) => {
 $('rawSend').addEventListener('click', async () => {
   try { await send($('rawCmd').value); } catch (err) { say(err.message, true); }
 });
+for (const id of ['rtsEn', 'ctsEn', 'fsEn']) {
+  $(id).addEventListener('change', renderLive);
+}
 setConnectedUi();
 
 if (!('serial' in navigator)) {
   const banner = $('banner');
   banner.hidden = false;
-  banner.textContent = 'This browser cannot talk to a serial port. Open this page in Chrome or Edge. Firefox and Safari do not support Web Serial.';
+  banner.textContent = '▲ This browser cannot talk to a serial port. Open this page in Chrome or Edge. Firefox and Safari do not support Web Serial.';
 } else if (!window.isSecureContext) {
   const banner = $('banner');
   banner.hidden = false;
-  banner.textContent = 'Web Serial only works on an https:// page or a local file.';
+  banner.textContent = '▲ Web Serial only works on an https:// page or a local file.';
 }
 </script>
 </body>

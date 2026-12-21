@@ -69,8 +69,11 @@ void PrintConfig(sConfig_t Config) {
     Serial.println(Config.Step[ii].Rx_msec);
   }
 
+  Serial.print(F("KEY   "));
+  Serial.println(Config.keyPolarity == POLARITY_ACTIVE_HIGH ? F("active high") : F("active low"));
   Serial.print(F("RTS   "));
-  Serial.println(Config.RTSEnable ? F("Enabled") : F("Disabled"));
+  Serial.print(Config.RTSEnable ? F("Enabled, ") : F("Disabled, "));
+  Serial.println(Config.rtsPolarity == POLARITY_ACTIVE_HIGH ? F("active high") : F("active low"));
   Serial.print(F("CTS   "));
   Serial.println(Config.CTSEnable ? F("Enabled") : F("Disabled"));
   Serial.print(F("Tx Timer "));
@@ -84,7 +87,7 @@ void PrintConfig(sConfig_t Config) {
   Serial.print(F("Fail-safe "));
   Serial.println(Config.fsEnable ? F("Enabled") : F("Disabled"));
   Serial.print(F("FS polarity "));
-  Serial.println(Config.fsPolarity == FS_POLARITY_OPEN_SAFE ? F("open=safe") : F("closed-to-gnd=safe"));
+  Serial.println(Config.fsPolarity == FS_POLARITY_OPEN_SAFE ? F("active high") : F("active low"));
   Serial.print(F("FS gate step "));
   Serial.println(Config.fsGateStep);
   Serial.print(F("FS debounce ms "));
