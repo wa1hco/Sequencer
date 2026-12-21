@@ -22,8 +22,11 @@
 //        |<----/ ^  \<----[unkey]<----/  |  \>----|         
 //                |                       v
 //             [unkey]                  [key]                     
-//                  \                   /
+//                 |                     |
+//                 \                     /
 //                   <--(    Tx     )<--        
+//                     ( test Tx time)
+//                     ( set TxTimeOut)
 
 #include "SequencerStateMachine.h"
 #include "HardwareConfig.h"         // pick up pin names
@@ -31,69 +34,87 @@
 
 // Private to StateMachine functions
 // State Machine definitions
-enum         State_t           {  Rx,   S1T,     S2T,     S3T,     S4T,    Tx,   S4R,     S3R,     S2R,     S1R    }; // numbered 0 to 9
-const uint8_t StepIdx[]      = {   9,     0,       1,       2,       3,     9,     3,       2,       1,       0    }; // index into Config.Step[] array
-const char*  StateName[][10] = {" Rx", "S1T",   "S2T",   "S3T",   "S4T", " Tx", "S4R",   "S3R",   "S2R",   "S1R"   }; // for debug messages
-uint8_t      StepPin[]       = {   0,   S1T_PIN, S2T_PIN, S3T_PIN, S4T_PIN, 0,   S4R_PIN, S3R_PIN, S2R_PIN, S1R_PIN}; // map state to hardware pin
+enum  State_t                   {  Rx,   S1T,     S2T,     S3T,     S4T,    Tx,   S4R,     S3R,     S2R,     S1R    }; // numbered 0 to 9
+const uint8_t StepIdx[]       = {   9,     0,       1,       2,       3,     9,     3,       2,       1,       0    }; // index into Config.Step[] array
+const char*   StateName[][10] = {" Rx", "S1T",   "S2T",   "S3T",   "S4T", " Tx", "S4R",   "S3R",   "S2R",   "S1R"   }; // for debug messages
+const uint8_t StepPin[]       = {   0,   S1T_PIN, S2T_PIN, S3T_PIN, S4T_PIN, 0,   S4R_PIN, S3R_PIN, S2R_PIN, S1R_PIN}; // map state to hardware pin
+
+// Time uses unsigned long millis().  But steps use uint8_t TimeDelay.
+// Avoid using unsigned long variable and calculation in most places.
+// Single global state machine timer is required, accessed by all states
+// Set TimeStart on entry to a state
+// Calculate TimeElapsed a single point in Sequencer()
+
+// Sequencer masks key with Timeout flag
+// State machine timing variables
+unsigned long  TimeNow;     // msec, read from millis()
+unsigned long  TimeStart;   // msec, time at start of state
+unsigned long  TimeElapsed; // msec, time in state up to 255,000 msec
+unsigned long  TimeDelay;   // msec, time setting for state, up to 255 seconds
+
+// Tx timeout design
+// Avoid timeout calculation during sequencing to improve accuracy
+// Tx state watches time elapsed seconds for timeout
+// on timeout, set timeout flag to mask isKey, go to timeout state
+// Rx state waits for unkey, then clears timeout flag
+// Tx timeout variables  
+unsigned  int  Timeout;    // sec,  time setting for Tx timeout
+bool           isTimeOut;        
+
+// Sequencer state variables
+static State_t State;
+static State_t prevState;
+static State_t nextState;
+
+// isKey management variables
+bool isKeyPin;
+bool isRTSPin;
+bool isKey;
+
+void SequencerInit() {
+  // Global sequencer state machine variables
+  State = Rx;
+  prevState = Rx;
+  nextState = Rx;
+  isTimeOut = false;
+  TimeNow = millis();
+  TimeStart = TimeNow;
+  SequencerSetOutputs();
+}
+
+// set the sequencer outputs per the configuration
+void SequencerSetOutputs() {
+  digitalWrite(S1R_PIN, Config.Step[0].RxPolarity);
+  digitalWrite(S2R_PIN, Config.Step[1].RxPolarity);
+  digitalWrite(S3R_PIN, Config.Step[2].RxPolarity);
+  digitalWrite(S4R_PIN, Config.Step[3].RxPolarity);
+}
 
 // private functions
-void   newStateMsg(sConfig_t Config, State_t prevState, State_t State, int StepTime);
-State_t StateTimer(sConfig_t Config, State_t prevState, State_t State, State_t nextState, int TimeLoop);
+State_t StateTimer(State_t prevState, State_t State, State_t nextState);
+void StateMachine();
 
-// Called from an timer interrupt
-void SequencerISR() {
-  #ifdef DEBUG
-  digitalWrite(XTRA6PIN, HIGH);
-  #endif
-  static long          TxTimer_msec; 
-  int                  TimeIncrement;
-  unsigned long        TimeNow;
-  static unsigned long TimePrevious = millis(); // initialize
-  bool KeyTimeOut; // used by Tx timout management in loop()
+// Called from loop()
+// Common stuff for state machine
+// read the keying inputs, convert to postive logic, mask with Tx timeout
+// read the time
+void Sequencer() {
+  //digitalWrite(XTRA6PIN, HIGH); // external timing monitor
 
   TimeNow = millis();
-  TimeIncrement = (unsigned int)(TimeNow - TimePrevious);
-  TimePrevious = TimeNow;
+  TimeElapsed = TimeNow - TimeStart;
+  
+  // isKey processing
+  // Convert isKey input to positive true logic
+  isKeyPin = !digitalRead(KEYPIN); // MCU Pin state, Opto off, pin pulled up, Opto ON causes low
+  // Convert RTS input to positive true logic and gate with RTS enable
+  isRTSPin = Config.RTSEnable & !digitalRead(RTSPIN); // USB serial key interface, high = asserted
+  // combined hardware and serial RTS positive logic signal
+  isKey = (isKeyPin | isRTSPin) & !isTimeOut;  // key in OR RTS AND NOT timeout
 
-  // Convert Key input to positive true logic
-  uint8_t KeyPin = digitalRead(KEYPIN);  // low when opto led on
-  uint8_t KeyPositive = !KeyPin; // MCU Pin state, Opto off, pin pulled up, Opto ON causes low
-  
-  // Convert RTS input to positive true logic
-  bool RTSPin = digitalRead(RTSPIN);
-  bool RTSPositive = !RTSPin;  // key if RTS UP, meaning RTS/ and MCU pin low
-  
-  bool KeyState = KeyPositive; // hardware Key interface, high = asserted
-  bool RTSState = GlobalConf.RTSEnable & RTSPositive; // USB serial key interface, high = asserted
-  
-  // reset the timeout timer is unkeyed
-  if (!KeyState & !RTSState) {  // if unkeyed, reset the tx timeout timer
-    TxTimer_msec = (long) GlobalConf.Timeout * 1000; //sec to msec
-    KeyTimeOut = false;
-  } else {
-    TxTimer_msec -= (long) TimeIncrement;
-  }
-  
-  // if Tx timer timeout, set KeyTimeOut flag
-  if (TxTimer_msec <= 0) {
-    TxTimer_msec = 0;               // keep timer from underflowing
-    KeyTimeOut = true;
-  }
-  bool isTimerDisabled = (GlobalConf.Timeout == 0);  // timeout = 0 means disable timeout
+  StateMachine();
 
-  // used by state machine, combined from hardware and timeout
-  bool Key;
-  if (isTimerDisabled){
-    Key = (KeyState | RTSState);
-  } else {
-    Key = (KeyState | RTSState) & !KeyTimeOut;  // key in OR RTS AND NOT timeout
-  }
-
-  digitalWrite(XTRA6PIN, Key);
-  StateMachine(GlobalConf, Key, TimeIncrement);
-  #ifdef DEBUG
-  digitalWrite(XTRA6PIN, LOW);
-  #endif
+  //digitalWrite(XTRA6PIN, LOW);  // external timing monitor
 }
 
 // Commom state timer and state transition function
@@ -114,136 +135,133 @@ void SequencerISR() {
 //  nextState: for when timer timesout
 //  TimeLoop: time between calls to statemachine, used to decrement timer
 //  StepPin: pin controlled by next state
-State_t StateTimer (sConfig_t Config, State_t prevState, State_t State, State_t nextState, int TimeLoop) {
-  static int StepTime;
-  // State change on this pass
-  if (prevState != State) { 
-    if ((State >= S1T) & (State <= S4T)) { // States for transition from Rx to Tx 
+
+State_t StateTimer (State_t prevState, State_t State, State_t nextState) {
+  // processing for a state change
+  if (prevState != State) { // State change on this pass
+    // New state, start time   
+    TimeStart = TimeNow;
+    TimeElapsed = 0;
+
+    // New state in transition from Rx to Tx
+    if ((State >= S1T) & (State <= S4T)) {  
       digitalWrite(StepPin[State], !Config.Step[StepIdx[State]].RxPolarity);
-      StepTime = Config.Step[StepIdx[State]].Tx_msec;             // initialize the timer
-    }    
-    if ((State >= S4R) & (State <= S1R)) {                   // States for transition from Tx to Rx
+      TimeDelay = (unsigned long) Config.Step[StepIdx[State]].Tx_msec;
+    }  
+    // New state in transition from Tx to Rx  
+    if ((State >= S4R) & (State <= S1R)) {              
       digitalWrite(StepPin[State],  Config.Step[StepIdx[State]].RxPolarity);
-      StepTime = Config.Step[StepIdx[State]].Rx_msec;             // initialize the timer
+      TimeDelay = (unsigned long) Config.Step[StepIdx[State]].Rx_msec;
     }
-    #ifdef DEBUG
-      newStateMsg(Config, prevState, State, StepTime);         // debug message
-    #endif
+    return State; // done for this pass
   } // if state change 
 
-  StepTime -= TimeLoop;
-
-  if (StepTime <= 0) {  // timer running, check for timeout
-    State = nextState;
+  // for every pass, check if delay reached
+  if (TimeElapsed >= TimeDelay) {  // timer running, check for timeout
+    return nextState;
+  } else {
+    return State;
   }
-  return State;
 } // StateTimer()
 
-#ifdef DEBUG
-// common message function for all states
-void newStateMsg(sConfig_t Config, State_t prevState, State_t State, int StepTime) {
-  if ((State == Rx) | State == Tx) {
-    char Msg[80];
-    snprintf(Msg, 80, "State from %s to %s", StateName[0][prevState], StateName[0][State]);
-    Serial.println(Msg); 
-  } else {
-    char Msg[80];
-    snprintf(Msg, 80, "State from %s to %s, timer %d msec", StateName[0][prevState], StateName[0][State], StepTime);
-    Serial.println(Msg);
-  }
-} // StateEntryMessage
-#endif
-
+// State Machine
+// Rx is not timed, Tx is timed for timeout, sequence state have delay times
 // States are numbered 0 to 9 by an enum function
 // State 0, Rx
 // States 1:4, transition from Rx to Tx
 // State 5, Tx
 // State 9:6, transition from Tx to Rx
-void StateMachine(sConfig_t Config, bool Key, int TimeLoop) {
-// Global sequencer state machine variables
-  static State_t State     = Rx;
-  static State_t prevState = Tx;
-  static State_t nextState;
-
+// Tx timeout is timed and asserts isTimeout, Rx watches key inputs and releases isTimeout
+void StateMachine() {
   prevState = State;
   State = nextState; 
   switch (State) {
     case Rx: 
-      // lock in the receive state on every pass
-      digitalWrite(S1T_PIN, (uint8_t) GlobalConf.Step[0].RxPolarity); // config as receive mode 
-      digitalWrite(S2T_PIN, (uint8_t) GlobalConf.Step[1].RxPolarity); // config as receive mode 
-      digitalWrite(S3T_PIN, (uint8_t) GlobalConf.Step[2].RxPolarity); // config as receive mode 
-      digitalWrite(S4T_PIN, (uint8_t) GlobalConf.Step[3].RxPolarity); // config as receive mode 
-
-      #ifdef DEBUG
-      if (prevState != State) {  // first time looping through Rx state
-        newStateMsg(Config, prevState, State, 0); // State debug with no timer
+      // Note Rx start, for consistancy
+      if (State != prevState) {
+        TimeStart = TimeNow;
+        TimeElapsed = 0;
       }
-      #endif
-      // watch for Key asserted, and transition to first Tx state
-      if (Key) { // Keyed
+      // if timed out, wait for both unkeyed and clear timeout flag
+      if (isTimeOut) { // if timed out
+        if (isKeyPin | isRTSPin) { // and either still keys
+          break; // skip the rest continue waiting
+        } else { 
+          isTimeOut = false; // reset the Tx timeout timer, fall through to normal logic
+        }
+      } // if isTimeOut
+
+      // watch for isKey asserted, and transition to first Tx state
+      if (isKey) { // test combined key signal
         //Serial.println("State Rx, key asserted");  
-        nextState =  S1T;
+        nextState = S1T;
       } // keyed
       break;
-    // manage step 1 relay during Rx to Tx sequence
-    case S1T:
-      if (Key) { // if keyed, check timer and need for next state
-        nextState = StateTimer(Config, prevState, State, S2T, TimeLoop); 
+    
+    case S1T:  // manage step 1 relay during Rx to Tx sequence
+      if (isKey) { // if keyed, check timer and need for next state
+        nextState = StateTimer(prevState, State, S2T); 
         digitalWrite(XTRA1PIN, !Config.Step[S1T- S1T].RxPolarity);
       } else { // if not keyed, transition to corresponding Rx transition state
         nextState = S1R;
       }
       break;
 
-    // manage step 2 relay during Rx to Tx sequence
-    case S2T:
-      if (Key) {
+    
+    case S2T:  // manage step 2 relay during Rx to Tx sequence
+      if (isKey) {
         digitalWrite(XTRA2PIN, !Config.Step[S2T- S1T].RxPolarity);
-        nextState = StateTimer(Config, prevState, State, S3T, TimeLoop);
+        nextState = StateTimer(prevState, State, S3T);
       } else {
         nextState = S2R;
       }
       break;
 
-    // manage step 3 relay during Rx to Tx sequence
-    case S3T: 
-      if (Key) {
+    
+    case S3T:  // manage step 3 relay during Rx to Tx sequence
+      if (isKey) {
         digitalWrite(XTRA3PIN, !Config.Step[S3T - S1T].RxPolarity);
-        nextState = StateTimer(Config, prevState, State, S4T, TimeLoop);
+        nextState = StateTimer(prevState, State, S4T);
       } else {
-        nextState =  S3R;
+        nextState = S3R;
       }
       break;
 
-    // manage step 4 relay during Rx to Tx sequence
-    case S4T: 
-      if (Key) {
+    
+    case S4T:  // manage step 4 relay during Rx to Tx sequence
+      if (isKey) {
         digitalWrite(XTRA4PIN, !Config.Step[S4T - S1T].RxPolarity);
-        nextState =  StateTimer(Config, prevState, State, Tx, TimeLoop);
+        nextState =  StateTimer(prevState, State, Tx);
       } else {
-        nextState =  S4R;
+        nextState = S4R;
       }
       break;
 
-    case Tx: 
+    case Tx: // manage Tx state timeout
+    {
       if (prevState != State) {
-        #ifdef DEBUG
-        newStateMsg(Config, prevState, State, 0);
-        #endif
-        // TODO, if Config.CTSEnable...
-        //digitalWrite(CTSPIN, CTS_UP);
+        TimeStart = TimeNow;
+        TimeElapsed = 0;
+        digitalWrite(CTSPIN, Config.CTSEnable & CTS_UP);
       }
-      if (!Key) { // watch for release of key
+      Timeout = Config.Timeout; // sec, Tx time limit, but 0 means no timeout
+      // watch for timeout
+      if ((Timeout > 0) & (TimeElapsed > (((unsigned long) Timeout) * 1000UL))) {
+        isTimeOut = true; // block isKey on next pass, accurate enough    
+        // fall through to release of key
+      }
+      // watch for release of key
+      if (!isKey) { 
         nextState =  S4R;
         digitalWrite(CTSPIN, CTS_DOWN);
       }
       break;
+    }
 
     // manage step 4 relay during Tx to Rx sequence
     case S4R:  // step 4 release timing
-      if (!Key) {
-        nextState = StateTimer(Config, prevState, State, S3R, TimeLoop);
+      if (!isKey) {
+        nextState = StateTimer(prevState, State, S3R);
         digitalWrite(XTRA4PIN, Config.Step[S1R - S4R].RxPolarity);
 
       } else {
@@ -253,8 +271,8 @@ void StateMachine(sConfig_t Config, bool Key, int TimeLoop) {
 
     // manage step 3 relay during Tx to Rx sequence
     case S3R: 
-      if (!Key) {
-        nextState = StateTimer(Config, prevState, State, S2R, TimeLoop);
+      if (!isKey) {
+        nextState = StateTimer(prevState, State, S2R);
         digitalWrite(XTRA3PIN, Config.Step[S1R - S3R].RxPolarity);
       } else {
         nextState =  S3T;
@@ -263,8 +281,8 @@ void StateMachine(sConfig_t Config, bool Key, int TimeLoop) {
 
     // manage step 2 relay during Tx to Rx sequence
     case S2R: 
-      if (!Key) {
-        nextState = StateTimer(Config, prevState, State, S1R, TimeLoop);
+      if (!isKey) {
+        nextState = StateTimer(prevState, State, S1R);
         digitalWrite(XTRA2PIN, Config.Step[S1R - S2R].RxPolarity);
       } else {
         nextState =  S2T;
@@ -273,21 +291,12 @@ void StateMachine(sConfig_t Config, bool Key, int TimeLoop) {
 
     // manage step 1 relay during Tx to Rx sequence
     case S1R: 
-      if (!Key) {
-        nextState = StateTimer(Config, prevState, State, Rx, TimeLoop);
+      if (!isKey) {
+        nextState = StateTimer(prevState, State, Rx);
         digitalWrite(XTRA1PIN, Config.Step[S1R - S1R].RxPolarity);
       } else {
         nextState =  S1T;
       }
       break;
-
-    default:
-      #ifdef DEBUG
-      Serial.print("State: default, Error");
-      Serial.print(" state ");
-      Serial.print(State);
-      Serial.println();
-      #endif
-      break;
-  } 
-}
+  } // switch(State)
+} // StateMachine()

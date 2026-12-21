@@ -5,9 +5,10 @@
 
 #include "Config.h"
 
-// Public funtion
-void StateMachine(sConfig_t Config, bool Key, int TimeLoop);
-void SequencerISR();
+// Public functions
+void SequencerInit();        //called from setup()
+void SequencerSetOutputs();  // called after config change to outputs
+void Sequencer();            // called from loop()
 
 #endif
 
