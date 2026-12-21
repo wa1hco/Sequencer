@@ -15,6 +15,10 @@ readable without relying on red versus green.
 can be set active high. Step `o`/`c` store the RX contact; TX drives the
 opposite contact.
 
+Try Demo runs the page with no board. Firmware update accepts an Optiboot
+HEX linked at `0x200` and flashes it over USB. The `?` buttons explain each
+setting.
+
 ## Where the files came from
 
 | Old location | Now |

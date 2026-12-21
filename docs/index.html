@@ -63,6 +63,16 @@
   .pill.off { border-style: dashed; border-color: #999; color: #888; background: transparent; opacity: 0.72; }
   .sig.off .tag { border-style: dashed; color: #888; border-color: #aaa; }
   small.hint { display: block; margin-top: 0.35rem; }
+
+  .tip { display: inline-flex; align-items: center; justify-content: center; width: 1.05rem; height: 1.05rem;
+         margin-left: 0.2rem; padding: 0; border: 1.5px solid var(--blue); border-radius: 999px;
+         background: transparent; color: var(--blue); font: 700 0.72rem/1 system-ui, sans-serif; cursor: help; }
+  .tip-pop { position: fixed; z-index: 20; max-width: 18rem; padding: 0.45rem 0.6rem; border: 2px solid var(--blue);
+             border-radius: 6px; background: Canvas; color: CanvasText; font: 0.82rem/1.35 system-ui, sans-serif;
+             box-shadow: 0 2px 8px #0004; }
+  #simBar { display: none; margin: 0.6rem 0; padding: 0.45rem 0.7rem; border: 2px solid var(--amber); border-radius: 6px; }
+  #simBar.on { display: block; }
+  progress { width: 100%; height: 0.8rem; }
 </style>
 </head>
 <body>
@@ -72,9 +82,10 @@
 <div id="message" aria-live="polite"></div>
 
 <fieldset>
-  <legend>Board</legend>
+  <legend>Board <button type="button" class="tip" data-tip="Connect uses the FTDI USB serial port at 57600 baud. Leave J2 on Comms. The page checks protocol and firmware revision. Try Demo runs the same page with no board, including in browsers without Web Serial.">?</button></legend>
   <div class="row">
     <button id="conn">Connect…</button>
+    <button id="demo">Try Demo (Simulator)</button>
     <button id="disc" disabled>Disconnect</button>
   </div>
   <small>Plug the sequencer in by USB, press Connect, and pick the FTDI port. The board takes about a second to start.</small>
@@ -85,8 +96,29 @@
   <div id="vVerdict"></div>
 </fieldset>
 
+
+<div id="simBar">
+  <b>Simulator</b>
+  <label><input type="checkbox" id="simKey"> KEY pin high</label>
+  <label><input type="checkbox" id="simRts"> RTS pin high</label>
+  <label><input type="checkbox" id="simFs" checked> Preamp pin high (open)</label>
+  <button id="demoExit" type="button">Exit demo</button>
+  <small class="hint">These are MCU pin levels. Active-low KEY is keyed when the pin is low. The preamp contact is safe when the configured safe level is present.</small>
+</div>
+
 <fieldset>
-  <legend>Live status</legend>
+  <legend>Firmware update <button type="button" class="tip" data-tip="Choose an Optiboot application HEX linked at 0x200. The page sends ! at 57600, reopens the same port at 115200, and writes 64-byte pages with STK500. If Optiboot does not answer, install it once over UPDI as described in software/INITIAL-PROGRAMMING.md. Demo mode checks the HEX and runs the progress bar without a board.">?</button></legend>
+  <div class="row">
+    <input type="file" id="hexFile" accept=".hex,text/plain">
+    <button id="flashBtn" disabled>Flash firmware</button>
+  </div>
+  <div id="hexInfo">No HEX selected.</div>
+  <progress id="flashProgress" max="100" value="0"></progress>
+  <div id="flashStatus"></div>
+</fieldset>
+
+<fieldset>
+  <legend>Live status <button type="button" class="tip" data-tip="State walks RX, S1T–S4T, WAIT_FS, TX, then S4R–S1R. KEY is always an input. RTS, CTS, and the X6 preamp contact follow the enable checkboxes. A dashed pill means that signal is disabled. Fault stays latched until the key is released. WAIT_FS is the fail-safe wait.">?</button></legend>
   <div class="status-line" id="statusCore">
     <span class="sig"><span class="tag">SEQ</span> State <span class="pill" id="stState">– idle</span></span>
     <span class="sig" id="sigKey"><span class="tag in">IN</span> KEY <span class="pill" id="stKey">– open</span></span>
@@ -101,61 +133,61 @@
 </fieldset>
 
 <fieldset>
-  <legend>Step outputs (1–4)</legend>
+  <legend>Step outputs (1–4) <button type="button" class="tip" data-tip="On key, the sequencer asserts step 1, then 2, then 3, then 4, waiting each TX delay. On unkey it releases step 4 back to step 1, waiting each RX delay. The RX contact setting is what o/c store: Open on RX means the contact closes on TX; Closed on RX means it opens on TX.">?</button></legend>
   <table>
     <thead><tr><th>Output step</th><th>TX delay (ms)</th><th>RX delay (ms)</th><th>RX contact (TX is the opposite)</th></tr></thead>
     <tbody id="steps"></tbody>
   </table>
   <div class="row">
-    <label>KEY polarity (input)
+    <label>KEY polarity (input) <button type="button" class="tip" data-tip="Active low means KEY is asserted when the MCU pin is low. That is the default and matches the optocoupler wiring. Active high asserts KEY when the pin is high.">?</button>
       <select id="keyPol">
         <option value="0" selected>active low</option>
         <option value="1">active high</option>
       </select>
     </label>
-    <label><input type="checkbox" id="rtsEn"> RTS keying (input)</label>
-    <label>RTS polarity
+    <label><input type="checkbox" id="rtsEn"> RTS keying (input) <button type="button" class="tip" data-tip="When enabled, USB RTS can key the sequencer. RTS polarity defaults to active low, matching the usual RTS line.">?</button></label>
+    <label>RTS polarity <button type="button" class="tip" data-tip="Active low means RTS keys the sequencer when the MCU pin is low. That is the default. Active high keys when the pin is high.">?</button>
       <select id="rtsPol">
         <option value="0" selected>active low</option>
         <option value="1">active high</option>
       </select>
     </label>
-    <label><input type="checkbox" id="ctsEn"> CTS ready (output)</label>
-    <label>TX timeout <input type="number" id="timeout" min="0" max="255" value="120"> s (0 = off)</label>
+    <label><input type="checkbox" id="ctsEn"> CTS ready (output) <button type="button" class="tip" data-tip="When enabled, CTS asserts only after the full TX sequence, and only after the fail-safe gate has passed.">?</button></label>
+    <label>TX timeout <button type="button" class="tip" data-tip="Watchdog for a stuck key. After this many seconds in TX the sequencer returns to RX and waits for the key to release. 0 disables the timeout.">?</button> <input type="number" id="timeout" min="0" max="255" value="120"> s (0 = off)</label>
   </div>
   <small class="hint">Step <code>o</code>/<code>c</code> store the RX contact. Open on RX means the contact closes on TX. Closed on RX means the contact opens on TX.</small>
 </fieldset>
 
 <fieldset>
-  <legend>Tower preamp fail-safe (input on X6 / PB4)</legend>
+  <legend>Tower preamp fail-safe (input on X6 / PB4) <button type="button" class="tip" data-tip="EME3 fail-safe contacts close to ground when the tower relay is safe. Wire that contact through the external surge-protected X6 circuit, not straight to PB4. Safe when, gate step, debounce, and wait timeout control the hold. A timeout or lost contact aborts to RX and latches Fault until unkeyed. CTS stays down until the fail-safe gate passes and TX is reached.">?</button></legend>
   <div class="row"><label><input type="checkbox" id="fsEn"> Enable fail-safe gate</label></div>
   <div class="row">
-    <label>Safe when
+    <label>Safe when <button type="button" class="tip" data-tip="Active low: closed to ground is safe. Active high: open is safe. The default matches an EME3 fail-safe contact that closes to ground.">?</button>
       <select id="fsPol">
         <option value="0">closed to ground / active low</option>
         <option value="1">open / active high</option>
       </select>
     </label>
-    <label>Gate TX step
+    <label>Gate TX step <button type="button" class="tip" data-tip="The TX step that waits for the fail-safe contact. Default is step 4, the final PA enable.">?</button>
       <select id="fsGate">
         <option>1</option><option>2</option><option>3</option><option selected>4</option>
       </select>
     </label>
   </div>
   <div class="row">
-    <label>Debounce <input type="number" id="fsDeb" min="0" max="255" value="8"> ms</label>
-    <label>Wait timeout <input type="number" id="fsTo" min="0" max="65535" value="1000"> ms (0 = wait while keyed)</label>
+    <label>Debounce <button type="button" class="tip" data-tip="The contact must stay safe for this many milliseconds before the gated step is asserted.">?</button> <input type="number" id="fsDeb" min="0" max="255" value="8"> ms</label>
+    <label>Wait timeout <button type="button" class="tip" data-tip="Maximum time to wait for a safe contact. 0 waits while the key stays down. A timeout aborts to RX and latches Fault.">?</button> <input type="number" id="fsTo" min="0" max="65535" value="1000"> ms (0 = wait while keyed)</label>
   </div>
   <small>Leave this disabled unless a tower preamp fail-safe contact is wired through the surge-protected X6 interface.</small>
 </fieldset>
 
 <div class="row">
-  <button id="apply" disabled>Apply</button>
+  <button id="apply" disabled>Apply</button> <button type="button" class="tip" data-tip="Apply writes the form to live RAM. Save to EEPROM keeps those settings for the next power-up.">?</button>
   <button id="save" disabled>Save to EEPROM</button>
 </div>
 
 <details>
-  <summary>Advanced</summary>
+  <summary>Advanced</summary> <button type="button" class="tip" data-tip="Factory defaults restores and saves the built-in settings. Bootloader/Reset sends ! so Optiboot can take over. JSON export and import copy the form. The raw console accepts the same line commands as the board.">?</button>
   <div class="row">
     <button id="defaults" disabled>Factory defaults (Init)</button>
     <button id="boot" disabled>Bootloader / Reset</button>
@@ -175,6 +207,376 @@
 
 <p><small>Source: <a href="https://github.com/wa1hco/Sequencer">wa1hco/Sequencer</a>. GPL-3.0-or-later.</small></p>
 
+<script id="sequencer-core">
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Intel HEX, STK500v1 framing, and the sequencer simulator.
+// The setup page inlines this file so it still works as a local HTML file.
+(function (root) {
+  const APP_START = 0x200;
+  const APP_END = 0x3fff;
+  const APP_LIMIT = 15872;
+  const PAGE_SIZE = 64; // ATtiny1616 flash page, avrdude t1616 page_size 0x40
+  const STK = {
+    OK: 0x10,
+    INSYNC: 0x14,
+    CRC_EOP: 0x20,
+    GET_SYNC: 0x30,
+    ENTER_PROGMODE: 0x50,
+    LEAVE_PROGMODE: 0x51,
+    LOAD_ADDRESS: 0x55,
+    PROG_PAGE: 0x64,
+    READ_PAGE: 0x74,
+    READ_SIGN: 0x75,
+  };
+
+  function hexByte(text, index) {
+    const n = parseInt(text.slice(index, index + 2), 16);
+    if (!Number.isFinite(n)) throw new Error('Intel HEX has a non-hex character.');
+    return n;
+  }
+
+  function parseIntelHex(text) {
+    const memory = new Map();
+    let base = 0;
+    let sawEof = false;
+    const lines = String(text).split(/\r?\n/);
+    for (let lineNo = 0; lineNo < lines.length; lineNo++) {
+      const line = lines[lineNo].trim();
+      if (!line) continue;
+      if (line[0] !== ':') throw new Error('Intel HEX line ' + (lineNo + 1) + ' does not start with ":".');
+      if (line.length < 11 || (line.length % 2) !== 1) {
+        throw new Error('Intel HEX line ' + (lineNo + 1) + ' has the wrong length.');
+      }
+      const count = hexByte(line, 1);
+      const addr = (hexByte(line, 3) << 8) | hexByte(line, 5);
+      const type = hexByte(line, 7);
+      if (line.length !== 11 + count * 2) {
+        throw new Error('Intel HEX line ' + (lineNo + 1) + ' length does not match its byte count.');
+      }
+      let sum = count + (addr >> 8) + (addr & 0xff) + type;
+      const data = [];
+      for (let i = 0; i < count; i++) {
+        const b = hexByte(line, 9 + i * 2);
+        data.push(b);
+        sum += b;
+      }
+      const checksum = hexByte(line, 9 + count * 2);
+      if (((sum + checksum) & 0xff) !== 0) {
+        throw new Error('Intel HEX line ' + (lineNo + 1) + ' has a bad checksum.');
+      }
+      if (type === 0x00) {
+        for (let i = 0; i < data.length; i++) memory.set(base + addr + i, data[i]);
+      } else if (type === 0x01) {
+        sawEof = true;
+      } else if (type === 0x02) {
+        if (data.length !== 2) throw new Error('Intel HEX extended segment record is the wrong size.');
+        base = ((data[0] << 8) | data[1]) << 4;
+      } else if (type === 0x04) {
+        if (data.length !== 2) throw new Error('Intel HEX extended linear record is the wrong size.');
+        base = ((data[0] << 8) | data[1]) << 16;
+      } else if (type !== 0x03 && type !== 0x05) {
+        throw new Error('Intel HEX line ' + (lineNo + 1) + ' uses an unsupported record type.');
+      }
+    }
+    if (!sawEof) throw new Error('Intel HEX file has no end-of-file record.');
+    if (memory.size === 0) throw new Error('Intel HEX file contains no data.');
+    let min = Infinity;
+    let max = -Infinity;
+    for (const addr of memory.keys()) {
+      if (addr < min) min = addr;
+      if (addr > max) max = addr;
+    }
+    return { memory, min, max, bytes: memory.size };
+  }
+
+  function validateOptibootImage(parsed) {
+    if (parsed.min < APP_START) {
+      throw new Error('This HEX starts at 0x' + parsed.min.toString(16) +
+        '. Optiboot needs an application linked at 0x200. A UPDI image that starts at 0x000 cannot be flashed over USB.');
+    }
+    if (parsed.max > APP_END) {
+      throw new Error('This HEX runs past 0x3FFF and will not fit in the 15872-byte Optiboot application area.');
+    }
+    const size = parsed.max - APP_START + 1;
+    if (size > APP_LIMIT) {
+      throw new Error('This image is ' + size + ' bytes, larger than the 15872-byte Optiboot limit.');
+    }
+    const image = new Uint8Array(size);
+    image.fill(0xff);
+    for (const [addr, value] of parsed.memory.entries()) {
+      image[addr - APP_START] = value;
+    }
+    return { start: APP_START, end: parsed.max, size, image, dataBytes: parsed.bytes };
+  }
+
+  // megaTinyCore Optiboot for tinyAVR 0/1 uses a byte address in LOAD_ADDRESS.
+  // The word-address multiply is commented out in optiboot_x.c.
+  function stkLoadAddress(byteAddress) {
+    return Uint8Array.of(STK.LOAD_ADDRESS, byteAddress & 0xff, (byteAddress >> 8) & 0xff, STK.CRC_EOP);
+  }
+
+  function stkProgPage(pageBytes) {
+    if (pageBytes.length !== PAGE_SIZE) throw new Error('ATtiny1616 Optiboot writes 64-byte pages.');
+    const out = new Uint8Array(5 + PAGE_SIZE);
+    out[0] = STK.PROG_PAGE;
+    out[1] = 0;
+    out[2] = PAGE_SIZE;
+    out[3] = 0x46; // 'F'
+    out.set(pageBytes, 4);
+    out[4 + PAGE_SIZE] = STK.CRC_EOP;
+    return out;
+  }
+
+  function stkReadPage() {
+    return Uint8Array.of(STK.READ_PAGE, 0, PAGE_SIZE, 0x46, STK.CRC_EOP);
+  }
+
+  function stkSimple(cmd) {
+    return Uint8Array.of(cmd, STK.CRC_EOP);
+  }
+
+  function pageAt(image, offset) {
+    const page = new Uint8Array(PAGE_SIZE);
+    page.fill(0xff);
+    page.set(image.subarray(offset, Math.min(image.length, offset + PAGE_SIZE)));
+    return page;
+  }
+
+  const STATE_NAME = ['RX', 'S1T', 'S2T', 'S3T', 'S4T', 'TX', 'S4R', 'S3R', 'S2R', 'S1R', 'WAIT_FS'];
+
+  function defaultConfig() {
+    return {
+      steps: [0, 1, 2, 3].map(() => ({ tx: 75, rx: 75, pol: 0 })),
+      rts: 0, cts: 0, keyPolarity: 0, rtsPolarity: 0, timeout: 120,
+      fsEnable: 0, fsPolarity: 0, fsGate: 4, fsDebounce: 8, fsTimeout: 1000,
+    };
+  }
+
+  function createSimulator() {
+    const sim = {
+      cfg: defaultConfig(),
+      saved: defaultConfig(),
+      keyHigh: true,
+      rtsHigh: true,
+      fsHigh: true,
+      state: 0,
+      prev: 0,
+      next: 0,
+      timeStart: 0,
+      timeDelay: 0,
+      timeout: 0,
+      fault: 0,
+      fsSafeSince: 0,
+      fsSafeTiming: 0,
+      cts: 0,
+      rev: 'demo',
+    };
+
+    function asserted(pinHigh, polarity) {
+      return polarity ? (pinHigh ? 1 : 0) : (pinHigh ? 0 : 1);
+    }
+    function fsSafe() {
+      const low = sim.fsHigh ? 0 : 1;
+      if (sim.cfg.fsPolarity) return low ? 0 : 1;
+      return low ? 1 : 0;
+    }
+    function gateIndex() {
+      const step = sim.cfg.fsGate;
+      return ((step < 1 || step > 4) ? 4 : step) - 1;
+    }
+    function rxState(idx) { return 6 + (3 - idx); }
+    function txState(idx) { return 1 + idx; }
+    function unwind(state) {
+      if (state === 10) {
+        const gate = gateIndex();
+        return gate === 0 ? 0 : rxState(gate - 1);
+      }
+      if (state >= 1 && state <= 4) return rxState(state - 1);
+      if (state === 5) return 6;
+      return 0;
+    }
+    function firstTx() {
+      return (sim.cfg.fsEnable && gateIndex() === 0) ? 10 : 1;
+    }
+    function afterTx(idx) {
+      if (idx >= 3) return 5;
+      const nextIdx = idx + 1;
+      if (sim.cfg.fsEnable && nextIdx === gateIndex()) return 10;
+      return txState(nextIdx);
+    }
+
+    sim.tick = function (now) {
+      const key = asserted(sim.keyHigh, sim.cfg.keyPolarity);
+      const rtsPin = asserted(sim.rtsHigh, sim.cfg.rtsPolarity);
+      const rts = (sim.cfg.rts && rtsPin) ? 1 : 0;
+      const rawKey = (key || rts) ? 1 : 0;
+      const safe = fsSafe();
+      const keyed = (rawKey && !sim.timeout && !sim.fault) ? 1 : 0;
+      sim.prev = sim.state;
+      sim.state = sim.next;
+      const gate = gateIndex();
+      let gated = 0;
+      if (sim.cfg.fsEnable) {
+        if (sim.state === 5) gated = 1;
+        else if (sim.state >= 1 && sim.state <= 4 && (sim.state - 1) >= gate) gated = 1;
+      }
+      if (gated && !safe) {
+        sim.cts = 0;
+        sim.fault = 1;
+        sim.next = unwind(sim.state);
+        sim.state = sim.next;
+        if (sim.state >= 6 && sim.state <= 9) {
+          const idx = 9 - sim.state;
+          sim.timeStart = now;
+          sim.timeDelay = sim.cfg.steps[idx].rx;
+          sim.next = sim.state;
+        }
+        return sim.status(rawKey, rts, safe);
+      }
+      if (sim.state === 0) {
+        if (sim.state !== sim.prev) sim.timeStart = now;
+        if (sim.timeout || sim.fault) {
+          if (rawKey) return sim.status(rawKey, rts, safe);
+          sim.timeout = 0;
+          sim.fault = 0;
+        }
+        if (rawKey && !sim.timeout && !sim.fault) sim.next = firstTx();
+      } else if (sim.state >= 1 && sim.state <= 4) {
+        const idx = sim.state - 1;
+        if (!keyed) sim.next = rxState(idx);
+        else if (sim.prev !== sim.state) {
+          sim.timeStart = now;
+          sim.timeDelay = sim.cfg.steps[idx].tx;
+        } else if ((now - sim.timeStart) >= sim.timeDelay) sim.next = afterTx(idx);
+      } else if (sim.state === 10) {
+        if (sim.prev !== sim.state) {
+          sim.timeStart = now;
+          sim.fsSafeTiming = 0;
+          sim.cts = 0;
+        }
+        if (!keyed) sim.next = unwind(10);
+        else if (sim.cfg.fsTimeout > 0 && (now - sim.timeStart) >= sim.cfg.fsTimeout) {
+          sim.fault = 1;
+          sim.next = unwind(10);
+        } else if (safe) {
+          if (!sim.fsSafeTiming) {
+            sim.fsSafeTiming = 1;
+            sim.fsSafeSince = now;
+          } else if ((now - sim.fsSafeSince) >= sim.cfg.fsDebounce) sim.next = txState(gate);
+        } else sim.fsSafeTiming = 0;
+      } else if (sim.state === 5) {
+        if (sim.prev !== sim.state) {
+          sim.timeStart = now;
+          sim.cts = sim.cfg.cts ? 1 : 0;
+        }
+        if (sim.cfg.timeout > 0 && (now - sim.timeStart) > sim.cfg.timeout * 1000) sim.timeout = 1;
+        if (!keyed) {
+          sim.next = 6;
+          sim.cts = 0;
+        }
+      } else if (sim.state >= 6 && sim.state <= 9) {
+        const idx = 9 - sim.state;
+        if (keyed) sim.next = txState(idx);
+        else if (sim.prev !== sim.state) {
+          sim.timeStart = now;
+          sim.timeDelay = sim.cfg.steps[idx].rx;
+          sim.cts = 0;
+        } else if ((now - sim.timeStart) >= sim.timeDelay) sim.next = idx === 0 ? 0 : rxState(idx - 1);
+      }
+      return sim.status(rawKey, rts, safe);
+    };
+
+    sim.status = function (rawKey, rts, safe) {
+      const key = rawKey === undefined ? 0 : rawKey;
+      const rtsOn = rts === undefined ? 0 : rts;
+      const fsOk = safe === undefined ? fsSafe() : safe;
+      return {
+        STATE: STATE_NAME[sim.state] || '?',
+        KEY: String(key),
+        RTS: String(rtsOn),
+        CTS: String(sim.cts),
+        FS: sim.fsHigh ? '0' : '1',
+        FSAFE: String(fsOk),
+        FAULT: String(sim.fault),
+        FSEN: String(sim.cfg.fsEnable),
+        REV: sim.rev,
+        PROTO: '1',
+      };
+    };
+
+    sim.formatV = function () {
+      const s = sim.status(
+        asserted(sim.keyHigh, sim.cfg.keyPolarity) || (sim.cfg.rts && asserted(sim.rtsHigh, sim.cfg.rtsPolarity)) ? 1 : 0,
+        (sim.cfg.rts && asserted(sim.rtsHigh, sim.cfg.rtsPolarity)) ? 1 : 0,
+        fsSafe()
+      );
+      const c = sim.cfg;
+      let line = 'OK STATE=' + s.STATE + ' KEY=' + s.KEY + ' RTS=' + s.RTS + ' CTS=' + s.CTS +
+        ' FS=' + s.FS + ' FSAFE=' + s.FSAFE + ' FAULT=' + s.FAULT;
+      for (let i = 0; i < 4; i++) {
+        line += ' S' + i + '=' + c.steps[i].tx + ',' + c.steps[i].rx + ',' + c.steps[i].pol;
+      }
+      line += ' RTSEN=' + c.rts + ' CTSEN=' + c.cts + ' TO=' + c.timeout +
+        ' FSEN=' + c.fsEnable + ' FSPOL=' + c.fsPolarity + ' FSGATE=' + c.fsGate +
+        ' FSDEB=' + c.fsDebounce + ' FSTO=' + c.fsTimeout +
+        ' KEYPOL=' + c.keyPolarity + ' RTSPOL=' + c.rtsPolarity +
+        ' PROTO=1 REV=' + sim.rev;
+      return line;
+    };
+
+    sim.command = function (line) {
+      const text = String(line).trim();
+      if (text === 'V') return sim.formatV();
+      if (text === 'SAVE') {
+        sim.saved = JSON.parse(JSON.stringify(sim.cfg));
+        return sim.formatV();
+      }
+      if (text === 'DEFAULTS') {
+        sim.cfg = defaultConfig();
+        sim.saved = defaultConfig();
+        return sim.formatV();
+      }
+      if (text === '!' || text === 'BOOT') return 'reset';
+      if (text.startsWith('SET ')) {
+        const tok = text.slice(4).trim().split(/\s+/);
+        const c = sim.cfg;
+        if (tok[0] === 'STEP' && tok.length >= 4) {
+          const idx = Number(tok[1]);
+          if (idx < 0 || idx > 3) return 'ERR range, step 0 to 3';
+          if (tok[2] === 'TX') c.steps[idx].tx = Number(tok[3]);
+          else if (tok[2] === 'RX') c.steps[idx].rx = Number(tok[3]);
+          else if (tok[2] === 'POL') c.steps[idx].pol = (tok[3] === 'CLOSED' || tok[3] === '1') ? 1 : 0;
+          else return 'ERR syntax';
+        } else if (tok[0] === 'KEY' && tok[1] === 'POL') c.keyPolarity = Number(tok[2]) ? 1 : 0;
+        else if (tok[0] === 'RTS' && tok[1] === 'POL') c.rtsPolarity = Number(tok[2]) ? 1 : 0;
+        else if (tok[0] === 'RTS') c.rts = Number(tok[1]) ? 1 : 0;
+        else if (tok[0] === 'CTS') c.cts = Number(tok[1]) ? 1 : 0;
+        else if (tok[0] === 'TIMEOUT') c.timeout = Number(tok[1]);
+        else if (tok[0] === 'FS' && tok[1] === 'ENABLE') c.fsEnable = Number(tok[2]) ? 1 : 0;
+        else if (tok[0] === 'FS' && tok[1] === 'POL') c.fsPolarity = Number(tok[2]) ? 1 : 0;
+        else if (tok[0] === 'FS' && tok[1] === 'STEP') c.fsGate = Number(tok[2]);
+        else if (tok[0] === 'FS' && tok[1] === 'DEB') c.fsDebounce = Number(tok[2]);
+        else if (tok[0] === 'FS' && tok[1] === 'TO') c.fsTimeout = Number(tok[2]);
+        else return 'ERR unknown SET';
+        return sim.formatV();
+      }
+      return 'ERR unknown command';
+    };
+
+    return sim;
+  }
+
+  const api = {
+    APP_START, APP_END, APP_LIMIT, PAGE_SIZE, STK,
+    parseIntelHex, validateOptibootImage,
+    stkLoadAddress, stkProgPage, stkReadPage, stkSimple, pageAt,
+    createSimulator, defaultConfig,
+  };
+  root.SequencerCore = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+</script>
 <script>
 'use strict';
 
@@ -188,8 +590,11 @@ const $ = (id) => document.getElementById(id);
 const board = {
   port: null, reader: null, writer: null, connected: false,
   pending: null, queue: Promise.resolve(), inFlight: 0, pollTimer: null,
-  status: null, proto: null, firstStatus: true,
+  status: null, proto: null, firstStatus: true, demo: false, flashing: false,
 };
+const sim = SequencerCore.createSimulator();
+let simTimer = null;
+let parsedHex = null;
 
 function log(text, kind) {
   const box = $('log');
@@ -256,6 +661,14 @@ function send(command, options) {
   const opts = options || {};
   const run = async () => {
     if (!board.connected) throw new Error('not connected');
+    if (board.demo) {
+      if (!opts.quiet) log('> ' + command, 'tx');
+      const text = sim.command(command);
+      if (!opts.quiet) log(text, text.startsWith('OK') || text === 'reset' ? 'ok' : 'bad');
+      if (text.startsWith('OK STATE=')) showStatus(parseStatus(text));
+      if (text.startsWith('ERR')) throw new Error(text.slice(4));
+      return text;
+    }
     if (!opts.quiet) log('> ' + command, 'tx');
     const reply = new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -300,7 +713,7 @@ function renderLive() {
   const s = board.status || {};
   const en = enabledFlags();
   const state = s.STATE || '';
-  if (!board.connected || !state) {
+  if ((!board.connected && !board.demo) || !state) {
     setPill('stState', '–', 'idle', 'idle', true);
   } else if (state === 'TX') {
     setPill('stState', '●', 'TX', 'active', true);
@@ -314,7 +727,7 @@ function renderLive() {
 
   setSigEnabled('sigKey', true);
   if (s.KEY === '1') setPill('stKey', '●', 'keyed', 'active', true);
-  else setPill('stKey', '–', board.connected ? 'open' : 'idle', 'idle', true);
+  else setPill('stKey', '–', (board.connected || board.demo) ? 'open' : 'idle', 'idle', true);
 
   setSigEnabled('sigRts', en.rts);
   if (!en.rts) setPill('stRts', '–', 'disabled', 'idle', false);
@@ -329,7 +742,7 @@ function renderLive() {
   setSigEnabled('sigFs', en.fs);
   if (!en.fs) setPill('stFs', '–', 'disabled', 'idle', false);
   else if (s.FSAFE === '1') setPill('stFs', '✓', 'safe', 'active', true);
-  else setPill('stFs', '✕', board.connected ? 'unsafe' : 'idle', board.connected ? 'fault' : 'idle', true);
+  else setPill('stFs', '✕', (board.connected || board.demo) ? 'unsafe' : 'idle', (board.connected || board.demo) ? 'fault' : 'idle', true);
 
   if (s.FAULT === '1') setPill('stFault', '✕', 'latched', 'fault', true);
   else setPill('stFault', '✓', 'clear', 'idle', true);
@@ -400,16 +813,23 @@ function currentConfig() {
   };
 }
 
+function live() {
+  return board.connected || board.demo;
+}
+
 function setConnectedUi() {
-  $('conn').disabled = board.connected || !('serial' in navigator);
+  $('conn').disabled = board.connected || board.demo || !('serial' in navigator);
+  $('demo').disabled = board.connected || board.demo;
   $('disc').disabled = !board.connected;
   for (const id of ['apply', 'save', 'defaults', 'boot', 'exportBtn', 'rawSend']) {
-    $(id).disabled = !board.connected;
+    $(id).disabled = !live();
   }
-  $('importFile').disabled = !board.connected;
-  $('importHint').textContent = board.connected
+  $('importFile').disabled = !live();
+  $('flashBtn').disabled = !parsedHex || (!live());
+  $('importHint').textContent = live()
     ? 'Import loads the form. Press Apply to send it to the board.'
-    : 'Connect to the board before importing a JSON config.';
+    : 'Connect or start Demo before importing a JSON config.';
+  $('simBar').classList.toggle('on', board.demo);
   renderLive();
 }
 
@@ -467,6 +887,11 @@ async function disconnect() {
 }
 
 function poll() {
+  if (board.flashing) return;
+  if (board.demo) {
+    showStatus(parseStatus(sim.formatV()));
+    return;
+  }
   if (!board.connected || board.inFlight) return;
   const state = board.status && board.status.STATE;
   if (state && state !== 'RX' && state !== 'TX') return;
@@ -566,6 +991,188 @@ for (let i = 0; i < 4; i++) {
     '<td><select id="pol' + i + '"><option value="0">Open on RX (closed on TX)</option><option value="1">Closed on RX (open on TX)</option></select></td>';
   tbody.appendChild(tr);
 }
+
+function showTip(btn) {
+  hideTip();
+  const pop = document.createElement('div');
+  pop.className = 'tip-pop';
+  pop.id = 'tipPop';
+  pop.textContent = btn.getAttribute('data-tip');
+  document.body.appendChild(pop);
+  const r = btn.getBoundingClientRect();
+  const top = Math.min(window.innerHeight - pop.offsetHeight - 8, r.bottom + 6);
+  const left = Math.min(window.innerWidth - pop.offsetWidth - 8, Math.max(8, r.left));
+  pop.style.top = top + 'px';
+  pop.style.left = left + 'px';
+}
+function hideTip() {
+  const pop = $('tipPop');
+  if (pop) pop.remove();
+}
+document.querySelectorAll('.tip').forEach((btn) => {
+  btn.addEventListener('mouseenter', () => showTip(btn));
+  btn.addEventListener('focus', () => showTip(btn));
+  btn.addEventListener('click', (e) => { e.preventDefault(); showTip(btn); });
+  btn.addEventListener('mouseleave', hideTip);
+  btn.addEventListener('blur', hideTip);
+});
+
+function startDemo() {
+  board.demo = true;
+  board.connected = false;
+  board.firstStatus = true;
+  sim.cfg = SequencerCore.defaultConfig();
+  sim.keyHigh = true;
+  sim.rtsHigh = true;
+  sim.fsHigh = true;
+  $('simKey').checked = true;
+  $('simRts').checked = true;
+  $('simFs').checked = true;
+  setConnectedUi();
+  showStatus(parseStatus(sim.formatV()));
+  clearInterval(simTimer);
+  simTimer = setInterval(() => {
+    sim.tick(Date.now());
+    showStatus(parseStatus(sim.formatV()));
+  }, 20);
+  board.pollTimer = setInterval(poll, POLL_MS);
+  say('Demo mode. No board is attached.');
+}
+
+function stopDemo() {
+  if (!board.demo) return;
+  board.demo = false;
+  clearInterval(simTimer);
+  clearInterval(board.pollTimer);
+  board.status = null;
+  setConnectedUi();
+  $('vRev').textContent = 'not connected';
+  $('vProto').textContent = 'not connected';
+  $('vVerdict').textContent = '';
+  say('Demo ended.');
+}
+
+$('demo').addEventListener('click', startDemo);
+$('demoExit').addEventListener('click', stopDemo);
+$('simKey').addEventListener('change', () => { sim.keyHigh = $('simKey').checked; });
+$('simRts').addEventListener('change', () => { sim.rtsHigh = $('simRts').checked; });
+$('simFs').addEventListener('change', () => { sim.fsHigh = $('simFs').checked; });
+
+$('hexFile').addEventListener('change', async (e) => {
+  parsedHex = null;
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const parsed = SequencerCore.parseIntelHex(await file.text());
+    parsedHex = SequencerCore.validateOptibootImage(parsed);
+    $('hexInfo').textContent = 'Optiboot image: ' + parsedHex.size + ' bytes, 0x200 to 0x' + parsedHex.end.toString(16) + '.';
+  } catch (err) {
+    $('hexInfo').textContent = err.message;
+    say(err.message, true);
+  }
+  setConnectedUi();
+});
+
+async function readExact(reader, count, timeoutMs) {
+  const out = [];
+  const start = Date.now();
+  while (out.length < count) {
+    if (Date.now() - start > timeoutMs) throw new Error('Optiboot did not answer. Install Optiboot once over UPDI; see software/INITIAL-PROGRAMMING.md.');
+    const { value, done } = await reader.read();
+    if (done) throw new Error('The serial port closed during the firmware update.');
+    for (const b of value) out.push(b);
+  }
+  return out.slice(0, count);
+}
+
+async function stkTransaction(writer, reader, packet, extra) {
+  await writer.write(packet);
+  const sync = await readExact(reader, 1, 1500);
+  if (sync[0] !== SequencerCore.STK.INSYNC) throw new Error('Optiboot lost sync.');
+  const rest = extra ? await readExact(reader, extra + 1, 1500) : await readExact(reader, 1, 1500);
+  if (rest[rest.length - 1] !== SequencerCore.STK.OK) throw new Error('Optiboot rejected a programming command.');
+  return rest.slice(0, -1);
+}
+
+async function flashFirmware() {
+  if (!parsedHex) return;
+  board.flashing = true;
+  clearInterval(board.pollTimer);
+  $('flashProgress').value = 0;
+  try {
+    if (board.demo) {
+      for (let pct = 0; pct <= 100; pct += 10) {
+        $('flashProgress').value = pct;
+        $('flashStatus').textContent = 'Demo flash ' + pct + '% (' + parsedHex.size + ' bytes).';
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      sim.rev = 'demo-flash';
+      showStatus(parseStatus(sim.formatV()));
+      say('Demo flash finished. The simulator now reports REV=demo-flash.');
+      return;
+    }
+    if (!board.port) throw new Error('Connect to the board first.');
+    try { await board.writer.write(new TextEncoder().encode('!')); } catch (err) {}
+    await new Promise((r) => setTimeout(r, 400));
+    try { await board.reader.cancel(); } catch (err) {}
+    try { board.reader.releaseLock(); } catch (err) {}
+    try { board.writer.releaseLock(); } catch (err) {}
+    try { await board.port.close(); } catch (err) {}
+    await board.port.open({ baudRate: 115200 });
+    const reader = board.port.readable.getReader();
+    const writer = board.port.writable.getWriter();
+    let synced = false;
+    for (let i = 0; i < 20 && !synced; i++) {
+      try {
+        await stkTransaction(writer, reader, SequencerCore.stkSimple(SequencerCore.STK.GET_SYNC));
+        synced = true;
+      } catch (err) {
+        await new Promise((r) => setTimeout(r, 150));
+      }
+    }
+    if (!synced) throw new Error('Optiboot did not respond at 115200 baud. Install Optiboot once over UPDI; see software/INITIAL-PROGRAMMING.md.');
+    await stkTransaction(writer, reader, SequencerCore.stkSimple(SequencerCore.STK.ENTER_PROGMODE));
+    const pages = Math.ceil(parsedHex.image.length / SequencerCore.PAGE_SIZE);
+    for (let page = 0; page < pages; page++) {
+      const addr = SequencerCore.APP_START + page * SequencerCore.PAGE_SIZE;
+      const bytes = SequencerCore.pageAt(parsedHex.image, page * SequencerCore.PAGE_SIZE);
+      await stkTransaction(writer, reader, SequencerCore.stkLoadAddress(addr));
+      await stkTransaction(writer, reader, SequencerCore.stkProgPage(bytes));
+      $('flashProgress').value = Math.round(((page + 1) / pages) * 50);
+      $('flashStatus').textContent = 'Wrote page ' + (page + 1) + ' of ' + pages + ' at 0x' + addr.toString(16) + '.';
+    }
+    for (let page = 0; page < pages; page++) {
+      const addr = SequencerCore.APP_START + page * SequencerCore.PAGE_SIZE;
+      const bytes = SequencerCore.pageAt(parsedHex.image, page * SequencerCore.PAGE_SIZE);
+      await stkTransaction(writer, reader, SequencerCore.stkLoadAddress(addr));
+      const got = await stkTransaction(writer, reader, SequencerCore.stkReadPage(), SequencerCore.PAGE_SIZE);
+      for (let i = 0; i < SequencerCore.PAGE_SIZE; i++) {
+        if (got[i] !== bytes[i]) throw new Error('Verify failed at 0x' + (addr + i).toString(16) + '.');
+      }
+      $('flashProgress').value = 50 + Math.round(((page + 1) / pages) * 50);
+      $('flashStatus').textContent = 'Verified page ' + (page + 1) + ' of ' + pages + '.';
+    }
+    await stkTransaction(writer, reader, SequencerCore.stkSimple(SequencerCore.STK.LEAVE_PROGMODE));
+    try { reader.releaseLock(); } catch (err) {}
+    try { writer.releaseLock(); } catch (err) {}
+    try { await board.port.close(); } catch (err) {}
+    await board.port.open({ baudRate: 57600 });
+    board.reader = board.port.readable.getReader();
+    board.writer = board.port.writable.getWriter();
+    board.firstStatus = true;
+    readLoop();
+    await new Promise((r) => setTimeout(r, 800));
+    await send('V', { quiet: true, timeout: 3000 });
+    say('Firmware update finished. The board reports REV=' + ((board.status && board.status.REV) || '?'));
+  } catch (err) {
+    say(err.message, true);
+    $('flashStatus').textContent = err.message;
+  } finally {
+    board.flashing = false;
+    if (board.demo || board.connected) board.pollTimer = setInterval(poll, POLL_MS);
+  }
+}
+$('flashBtn').addEventListener('click', flashFirmware);
 
 $('conn').addEventListener('click', connect);
 $('disc').addEventListener('click', disconnect);
