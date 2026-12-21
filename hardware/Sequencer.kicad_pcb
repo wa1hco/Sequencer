@@ -76,7 +76,7 @@
 			(mirror no)
 			(drillshape 0)
 			(scaleselection 1)
-			(outputdirectory "/home/jeff/kicad/Tiny_Sequencer_Hardware/")
+			(outputdirectory "")
 		)
 	)
 	(net 0 "")
