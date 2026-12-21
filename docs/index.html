@@ -2,7 +2,9 @@
 <!--
   SPDX-License-Identifier: GPL-3.0-or-later
   Sequencer setup page. Talks to the board over USB serial with the Web Serial
-  API (Chrome or Edge). No build step, nothing is loaded from the network.
+  API (Chrome or Edge). No build step. Published firmware is loaded from
+  docs/firmware/manifest.json (this folder when the page is served over
+  http or https, or the public GitHub copy when the page is a local file).
 -->
 <html lang="en">
 <head>
@@ -67,12 +69,28 @@
   .tip { display: inline-flex; align-items: center; justify-content: center; width: 1.05rem; height: 1.05rem;
          margin-left: 0.2rem; padding: 0; border: 1.5px solid var(--blue); border-radius: 999px;
          background: transparent; color: var(--blue); font: 700 0.72rem/1 system-ui, sans-serif; cursor: help; }
-  .tip-pop { position: fixed; z-index: 20; max-width: 18rem; padding: 0.45rem 0.6rem; border: 2px solid var(--blue);
+  .tip-pop { position: fixed; z-index: 20; max-width: 22rem; padding: 0.45rem 0.6rem; border: 2px solid var(--blue);
              border-radius: 6px; background: Canvas; color: CanvasText; font: 0.82rem/1.35 system-ui, sans-serif;
              box-shadow: 0 2px 8px #0004; }
   #simBar { display: none; margin: 0.6rem 0; padding: 0.45rem 0.7rem; border: 2px solid var(--amber); border-radius: 6px; }
   #simBar.on { display: block; }
   progress { width: 100%; height: 0.8rem; }
+  .rel-list { height: 6.6rem; overflow-y: auto; border: 1px solid #8886; border-radius: 6px; margin: 0.35rem 0; }
+  .rel-row { display: grid; grid-template-columns: 6.5rem 7.2rem 1fr; column-gap: 0.6rem; align-items: center;
+             height: 1.65rem; padding: 0 0.45rem; cursor: pointer;
+             font: 13px/1.65rem ui-monospace, Menlo, Consolas, monospace; }
+  .rel-row:hover, .rel-row:focus { background: #0072b214; outline: none; }
+  .rel-row.sel { background: #0072b222; }
+  .rel-row .mark { text-align: right; }
+  .rel-row .mark.available { color: var(--blue); font-weight: 700; }
+  .rel-row .mark.current { font-weight: 700; }
+  .rel-row .mark.older { color: var(--gray); }
+  .rel-empty { padding: 0.35rem 0.45rem; opacity: 0.75; }
+  .rel-notes { margin: 0.35rem 0 0.1rem; }
+  .rel-meta { font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; opacity: 0.8; overflow-wrap: anywhere; }
+  .rel-status { margin: 0.15rem 0 0.45rem; }
+  #catalogNotice { min-height: 1.2em; margin: 0.25rem 0; }
+  .local-hex { margin: 0.75rem 0 0.2rem; }
 </style>
 </head>
 <body>
@@ -85,6 +103,7 @@
   <legend>Board <button type="button" class="tip" data-tip="Connect uses the FTDI USB serial port at 57600 baud. Leave J2 on Comms. The page checks protocol and firmware revision. Try Demo runs the same page with no board, including in browsers without Web Serial.">?</button></legend>
   <div class="row">
     <button id="conn">Connect…</button>
+    <button type="button" class="tip" data-tip="The port picker is filtered to FTDI USB-to-serial adapters (USB vendor ID 0x0403). The Sequencer board uses an FT230XS at 57600 baud. Leave jumper J2 on Comms, not Program. In the chooser, pick the FTDI / FT230X USB Serial Port entry. If several FTDI devices are attached, unplug and replug the Sequencer and choose the port that appears.">?</button>
     <button id="demo">Try Demo (Simulator)</button>
     <button id="disc" disabled>Disconnect</button>
   </div>
@@ -107,10 +126,20 @@
 </div>
 
 <fieldset>
-  <legend>Firmware update <button type="button" class="tip" data-tip="Choose an Optiboot application HEX linked at 0x200. The page sends ! at 57600, reopens the same port at 115200, and writes 64-byte pages with STK500. If Optiboot does not answer, install it once over UPDI as described in software/INITIAL-PROGRAMMING.md. Demo mode checks the HEX and runs the progress bar without a board.">?</button></legend>
+  <legend>Firmware update <button type="button" class="tip" data-tip="The list is released Optiboot firmware from GitHub, newest first. Check now reloads that list and does not flash. Flash selected version downloads the HEX, checks its SHA-256, and writes it. The image must start at 0x200 and fit in 15872 bytes. The page sends ! at 57600, reopens the same port at 115200, and writes 64-byte pages with STK500. A local HEX file is for a build that is not published. If Optiboot does not answer, install it once over UPDI as described in software/INITIAL-PROGRAMMING.md. Demo mode uses sample versions and runs the progress bar without a board.">?</button></legend>
+  <div id="relList" class="rel-list" role="listbox" aria-label="Firmware versions"></div>
+  <div id="relNotes" class="rel-notes">Hover a version to read what changed.</div>
+  <div id="relMeta" class="rel-meta"></div>
+  <div id="relStatus" class="rel-status"></div>
+  <div class="row">
+    <button type="button" id="checkNow">Check now</button>
+    <button type="button" id="flashSelected" disabled>Flash selected version</button>
+  </div>
+  <div id="catalogNotice"></div>
+  <p class="local-hex">Or flash a local <code>.hex</code> file…</p>
   <div class="row">
     <input type="file" id="hexFile" accept=".hex,text/plain">
-    <button id="flashBtn" disabled>Flash firmware</button>
+    <button id="flashBtn" disabled>Flash local file</button>
   </div>
   <div id="hexInfo">No HEX selected.</div>
   <progress id="flashProgress" max="100" value="0"></progress>
@@ -566,11 +595,164 @@
     return sim;
   }
 
+  const CATALOG_RAW = 'https://raw.githubusercontent.com/wa1hco/Sequencer/main/docs/firmware/';
+  const DEMO_REV = 'b100000';
+  const DEMO_HEX = {
+    'v1.1.0': ':040200000C94110049\n:00000001FF\n',
+    'v1.0.0': ':040200000C9410004A\n:00000001FF\n',
+    'v0.9.0': ':040200000C94090051\n:00000001FF\n',
+  };
+  const DEMO_RELEASES = [
+    {
+      tag: 'v1.1.0', rev: 'c0ffee1', date: '2026-12-01',
+      file: 'sequencer-v1.1.0-optiboot.hex',
+      sha256: '515598514b13b4d95603438fe90f6a668efb6e02d2a1d8a219967c2dffc5c2cd',
+      bytes: 32, hex: DEMO_HEX['v1.1.0'],
+      notes: 'Preamp fail-safe gate on X6, plus active-low and active-high polarity for KEY, RTS, and the preamp contact.',
+    },
+    {
+      tag: 'v1.0.0', rev: DEMO_REV, date: '2026-06-15',
+      file: 'sequencer-v1.0.0-optiboot.hex',
+      sha256: 'cc2cb053d1e4f06fabdd5cc2fd04d20fa3e0578d8fc0f21e9f5e9915c8fb424a',
+      bytes: 32, hex: DEMO_HEX['v1.0.0'],
+      notes: 'Optiboot USB update. Four sequenced contacts, RTS keying, and CTS ready.',
+    },
+    {
+      tag: 'v0.9.0', rev: 'a090000', date: '2025-12-20',
+      file: 'sequencer-v0.9.0-optiboot.hex',
+      sha256: '8a1a4e4676a0fe71c9ae415fb7fcf23366003f9f7633760a85e9bfe82ec68043',
+      bytes: 32, hex: DEMO_HEX['v0.9.0'],
+      notes: 'Earlier sequencer build, before the fail-safe input.',
+    },
+  ];
+
+  function normalizeRev(rev) {
+    return String(rev || '').trim().toLowerCase().replace(/-dirty$/, '');
+  }
+
+  function versionKey(tag) {
+    const match = /^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.]+))?$/.exec(String(tag || ''));
+    if (!match) return null;
+    return [Number(match[1]), Number(match[2]), Number(match[3]), match[4] || ''];
+  }
+
+  function compareVersionDesc(a, b) {
+    const ka = versionKey(a.tag);
+    const kb = versionKey(b.tag);
+    if (!ka && !kb) return 0;
+    if (!ka) return 1;
+    if (!kb) return -1;
+    for (let i = 0; i < 3; i++) {
+      if (ka[i] !== kb[i]) return kb[i] - ka[i];
+    }
+    if (ka[3] === kb[3]) return 0;
+    if (!ka[3]) return -1;
+    if (!kb[3]) return 1;
+    return ka[3] < kb[3] ? 1 : -1;
+  }
+
+  function parseManifest(text) {
+    let data;
+    try {
+      data = typeof text === 'string' ? JSON.parse(text) : text;
+    } catch (err) {
+      throw new Error('Firmware catalog is not valid JSON.');
+    }
+    const list = Array.isArray(data) ? data : (data && data.releases);
+    if (!Array.isArray(list)) throw new Error('Firmware catalog has no release list.');
+    return list.map((item, index) => {
+      const where = 'Release ' + (index + 1);
+      if (!item || typeof item !== 'object') throw new Error(where + ' is not an object.');
+      const tag = String(item.tag || '').trim();
+      const rev = String(item.rev || '').trim();
+      const date = String(item.date || '').trim();
+      const file = String(item.file || '').trim();
+      const sha256 = String(item.sha256 || '').trim().toLowerCase();
+      const notes = String(item.notes == null ? '' : item.notes).trim();
+      const bytes = Number(item.bytes);
+      if (!versionKey(tag)) throw new Error(where + ' needs a version tag such as v1.0.0.');
+      if (!/^[0-9a-f]{7,40}$/i.test(rev)) throw new Error(where + ' needs a git rev.');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(where + ' needs a YYYY-MM-DD date.');
+      if (!/^sequencer-v\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?-optiboot\.hex$/.test(file)) {
+        throw new Error(where + ' has an unexpected firmware file name.');
+      }
+      if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error(where + ' needs a SHA-256.');
+      if (!Number.isInteger(bytes) || bytes < 1) throw new Error(where + ' needs a byte count.');
+      return { tag, rev, date, file, sha256, bytes, notes };
+    });
+  }
+
+  function classifyReleases(releases, boardRev) {
+    const rev = normalizeRev(boardRev);
+    const connected = rev !== '' && rev !== 'unknown' && rev !== '?';
+    const sorted = releases.slice().sort(compareVersionDesc);
+    const match = connected ? sorted.findIndex((entry) => normalizeRev(entry.rev) === rev) : -1;
+    const rows = sorted.map((entry, index) => {
+      let status = 'available';
+      if (match >= 0) {
+        if (index === match) status = 'this copy';
+        else if (index > match) status = 'older';
+      }
+      return Object.assign({}, entry, { status: status });
+    });
+    return { rows: rows, connected: connected, matched: match >= 0 };
+  }
+
+  function describeSelection(status, connected, matched) {
+    if (!connected) return 'Not connected. This version is available. Connect the board before flashing.';
+    if (!matched) return 'This board REV is not in the list, so this version is shown as available.';
+    if (status === 'this copy') return 'This is the firmware already on the board.';
+    if (status === 'older') return 'This version is older than the firmware on the board.';
+    return 'This version is newer than the firmware on the board.';
+  }
+
+  function catalogUrls(fileName, pageProtocol) {
+    const name = fileName || 'manifest.json';
+    if (!/^[\w.-]+$/.test(name)) throw new Error('Unexpected firmware file name.');
+    const relative = './firmware/' + name;
+    const raw = CATALOG_RAW + name;
+    let proto = pageProtocol;
+    if (proto == null) proto = (typeof location !== 'undefined' && location.protocol) ? location.protocol : 'https:';
+    if (proto === 'http:' || proto === 'https:') return [relative, raw];
+    return [raw];
+  }
+
+  function sha256Matches(actual, expected) {
+    const left = String(actual || '').trim().toLowerCase();
+    const right = String(expected || '').trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(left) || !/^[0-9a-f]{64}$/.test(right)) return false;
+    let diff = 0;
+    for (let i = 0; i < 64; i++) diff |= left.charCodeAt(i) ^ right.charCodeAt(i);
+    return diff === 0;
+  }
+
+  async function sha256Hex(bytes) {
+    const subtle = root.crypto && root.crypto.subtle;
+    if (!subtle || !subtle.digest) throw new Error('This browser cannot compute SHA-256.');
+    const digest = await subtle.digest('SHA-256', bytes);
+    const out = new Uint8Array(digest);
+    let hex = '';
+    for (let i = 0; i < out.length; i++) hex += out[i].toString(16).padStart(2, '0');
+    return hex;
+  }
+
+  async function verifyFirmwareBytes(bytes, expectedSha) {
+    const digest = await sha256Hex(bytes);
+    if (!sha256Matches(digest, expectedSha)) {
+      throw new Error('SHA-256 does not match the catalog. Nothing was flashed.');
+    }
+    const text = new TextDecoder().decode(bytes);
+    return validateOptibootImage(parseIntelHex(text));
+  }
+
   const api = {
     APP_START, APP_END, APP_LIMIT, PAGE_SIZE, STK,
+    CATALOG_RAW, DEMO_REV, DEMO_RELEASES,
     parseIntelHex, validateOptibootImage,
     stkLoadAddress, stkProgPage, stkReadPage, stkSimple, pageAt,
     createSimulator, defaultConfig,
+    normalizeRev, parseManifest, classifyReleases, describeSelection, catalogUrls,
+    sha256Hex, sha256Matches, verifyFirmwareBytes,
   };
   root.SequencerCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -594,7 +776,13 @@ const board = {
 };
 const sim = SequencerCore.createSimulator();
 let simTimer = null;
-let parsedHex = null;
+let localImage = null;
+let catalog = [];
+let catalogState = 'unloaded';
+let selectedTag = '';
+let hoverTag = '';
+let catalogViewKey = '';
+let releaseView = { rows: [], connected: false, matched: false };
 
 function log(text, kind) {
   const box = $('log');
@@ -748,6 +936,199 @@ function renderLive() {
   else setPill('stFault', '✓', 'clear', 'idle', true);
 }
 
+function currentRev() {
+  if (!(board.connected || board.demo)) return '';
+  const rev = board.status && board.status.REV;
+  return rev && rev !== '?' ? rev : '';
+}
+
+function activeReleases() {
+  return board.demo ? SequencerCore.DEMO_RELEASES : catalog;
+}
+
+function setCatalogNotice(text) {
+  $('catalogNotice').textContent = text || '';
+}
+
+function clearFlashProgress() {
+  $('flashProgress').value = 0;
+  $('flashStatus').textContent = '';
+  if (!localImage) $('hexInfo').textContent = 'No HEX selected.';
+}
+
+function updateFlashButtons() {
+  const canFlash = (board.connected || board.demo) && !board.flashing;
+  $('flashSelected').disabled = !canFlash || !selectedTag;
+  $('flashBtn').disabled = !localImage || !canFlash;
+  $('checkNow').disabled = !!board.flashing;
+}
+
+function showReleaseDetail(row) {
+  if (!row) {
+    $('relNotes').textContent = releaseView.rows.length
+      ? 'Hover a version to read what changed.'
+      : 'No versions to show.';
+    $('relMeta').textContent = '';
+    $('relStatus').textContent = '';
+    return;
+  }
+  $('relNotes').textContent = row.notes || 'No notes were published with this release.';
+  $('relMeta').textContent = row.date + ' · ' + row.bytes + '-byte file · SHA-256 ' + row.sha256;
+  $('relStatus').textContent = SequencerCore.describeSelection(row.status, releaseView.connected, releaseView.matched);
+}
+
+function markSelected() {
+  const rows = $('relList').querySelectorAll('.rel-row');
+  rows.forEach((el) => {
+    const on = el.dataset.tag === selectedTag;
+    el.classList.toggle('sel', on);
+    el.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+}
+
+function selectRelease(tag) {
+  selectedTag = tag;
+  hoverTag = '';
+  markSelected();
+  const row = releaseView.rows.find((entry) => entry.tag === tag);
+  showReleaseDetail(row);
+  updateFlashButtons();
+}
+
+function paintReleaseRows(view) {
+  const list = $('relList');
+  list.replaceChildren();
+  hoverTag = '';
+  if (!view.rows.length) {
+    const empty = document.createElement('div');
+    empty.className = 'rel-empty';
+    empty.textContent = 'No published versions.';
+    list.appendChild(empty);
+    selectedTag = '';
+    return;
+  }
+  if (!view.rows.some((entry) => entry.tag === selectedTag)) {
+    const newer = view.rows.find((entry) => entry.status === 'available');
+    selectedTag = (newer || view.rows[0]).tag;
+  }
+  view.rows.forEach((row) => {
+    const el = document.createElement('div');
+    el.className = 'rel-row';
+    el.tabIndex = 0;
+    el.dataset.tag = row.tag;
+    el.setAttribute('role', 'option');
+    const tag = document.createElement('span');
+    tag.textContent = row.tag;
+    const date = document.createElement('span');
+    date.textContent = row.date;
+    const mark = document.createElement('span');
+    mark.className = 'mark ' + (row.status === 'this copy' ? 'current' : row.status === 'older' ? 'older' : 'available');
+    mark.textContent = row.status;
+    el.append(tag, date, mark);
+    el.addEventListener('mouseenter', () => {
+      hoverTag = row.tag;
+      showReleaseDetail(row);
+    });
+    el.addEventListener('focus', () => showReleaseDetail(row));
+    el.addEventListener('click', () => selectRelease(row.tag));
+    el.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        selectRelease(row.tag);
+      }
+    });
+    list.appendChild(el);
+  });
+  markSelected();
+}
+
+function onReleaseListLeave() {
+  hoverTag = '';
+  const row = releaseView.rows.find((entry) => entry.tag === selectedTag);
+  showReleaseDetail(row);
+}
+
+function renderReleaseList() {
+  const list = $('relList');
+  if (!list) return;
+  const view = SequencerCore.classifyReleases(activeReleases(), currentRev());
+  releaseView = view;
+  const key = view.rows.map((row) => row.tag + '\t' + row.status).join('\n') + (board.demo ? '\tdemo' : '\tlive');
+  if (key !== catalogViewKey) {
+    catalogViewKey = key;
+    paintReleaseRows(view);
+    showReleaseDetail(view.rows.find((row) => row.tag === selectedTag));
+  }
+  updateFlashButtons();
+}
+
+async function fetchFirst(urls) {
+  let notice = 'Could not reach GitHub. Nothing was flashed.';
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) {
+        notice = 'Could not read the firmware catalog (' + res.status + '). Nothing was flashed.';
+        continue;
+      }
+      return res;
+    } catch (err) {
+      notice = 'Could not reach GitHub. Nothing was flashed.';
+    }
+  }
+  throw new Error(notice);
+}
+
+async function loadCatalog(manual) {
+  if (board.demo) {
+    catalogViewKey = '';
+    renderReleaseList();
+    if (manual) setCatalogNotice('Demo versions loaded. Nothing was flashed.');
+    return;
+  }
+  if (!catalog.length) setCatalogNotice('Looking for published firmware…');
+  try {
+    const res = await fetchFirst(SequencerCore.catalogUrls('manifest.json'));
+    catalog = SequencerCore.parseManifest(await res.text());
+    catalogState = catalog.length ? 'ready' : 'empty';
+    catalogViewKey = '';
+    renderReleaseList();
+    if (!catalog.length) setCatalogNotice('No firmware releases are published yet.');
+    else if (manual) setCatalogNotice('Firmware list updated. Nothing was flashed.');
+    else setCatalogNotice('');
+  } catch (err) {
+    catalogState = catalog.length ? catalogState : 'offline';
+    if (manual || !catalog.length) setCatalogNotice(err.message);
+  }
+}
+
+async function flashSelected() {
+  const row = releaseView.rows.find((entry) => entry.tag === selectedTag);
+  if (!row || board.flashing) return;
+  if (!board.demo && row.status === 'older') {
+    const go = window.confirm('This version is older than the firmware on the board. Flash it anyway?');
+    if (!go) return;
+  }
+  try {
+    let bytes;
+    if (board.demo) {
+      if (!row.hex) throw new Error('This demo version has no sample HEX.');
+      bytes = new TextEncoder().encode(row.hex);
+      $('flashStatus').textContent = 'Checking ' + row.tag + '…';
+    } else {
+      $('flashStatus').textContent = 'Downloading ' + row.file + '…';
+      const res = await fetchFirst(SequencerCore.catalogUrls(row.file));
+      bytes = new Uint8Array(await res.arrayBuffer());
+    }
+    const image = await SequencerCore.verifyFirmwareBytes(bytes, row.sha256);
+    $('hexInfo').textContent = row.tag + ' checked: ' + image.size + ' bytes from 0x200, SHA-256 matches.';
+    await flashImage(image, row.rev);
+  } catch (err) {
+    say(err.message, true);
+    $('flashStatus').textContent = err.message;
+  }
+}
+
 function showStatus(s) {
   board.status = s;
   board.proto = s.PROTO === undefined ? 0 : Number(s.PROTO);
@@ -768,6 +1149,7 @@ function showStatus(s) {
     loadForm(s);
   }
   renderLive();
+  renderReleaseList();
 }
 
 function loadForm(s) {
@@ -825,12 +1207,12 @@ function setConnectedUi() {
     $(id).disabled = !live();
   }
   $('importFile').disabled = !live();
-  $('flashBtn').disabled = !parsedHex || (!live());
   $('importHint').textContent = live()
     ? 'Import loads the form. Press Apply to send it to the board.'
     : 'Connect or start Demo before importing a JSON config.';
   $('simBar').classList.toggle('on', board.demo);
   renderLive();
+  renderReleaseList();
 }
 
 async function connect() {
@@ -1022,14 +1404,17 @@ function startDemo() {
   board.connected = false;
   board.firstStatus = true;
   sim.cfg = SequencerCore.defaultConfig();
+  sim.rev = SequencerCore.DEMO_REV;
   sim.keyHigh = true;
   sim.rtsHigh = true;
   sim.fsHigh = true;
   $('simKey').checked = true;
   $('simRts').checked = true;
   $('simFs').checked = true;
-  setConnectedUi();
+  setCatalogNotice('');
+  clearFlashProgress();
   showStatus(parseStatus(sim.formatV()));
+  setConnectedUi();
   clearInterval(simTimer);
   simTimer = setInterval(() => {
     sim.tick(Date.now());
@@ -1049,6 +1434,10 @@ function stopDemo() {
   $('vRev').textContent = 'not connected';
   $('vProto').textContent = 'not connected';
   $('vVerdict').textContent = '';
+  if (catalogState === 'empty') setCatalogNotice('No firmware releases are published yet.');
+  else if (catalogState === 'offline') setCatalogNotice('Could not reach GitHub. Nothing was flashed.');
+  else setCatalogNotice('');
+  clearFlashProgress();
   say('Demo ended.');
 }
 
@@ -1059,13 +1448,16 @@ $('simRts').addEventListener('change', () => { sim.rtsHigh = $('simRts').checked
 $('simFs').addEventListener('change', () => { sim.fsHigh = $('simFs').checked; });
 
 $('hexFile').addEventListener('change', async (e) => {
-  parsedHex = null;
+  localImage = null;
   const file = e.target.files[0];
-  if (!file) return;
+  if (!file) {
+    setConnectedUi();
+    return;
+  }
   try {
     const parsed = SequencerCore.parseIntelHex(await file.text());
-    parsedHex = SequencerCore.validateOptibootImage(parsed);
-    $('hexInfo').textContent = 'Optiboot image: ' + parsedHex.size + ' bytes, 0x200 to 0x' + parsedHex.end.toString(16) + '.';
+    localImage = SequencerCore.validateOptibootImage(parsed);
+    $('hexInfo').textContent = 'Optiboot image: ' + localImage.size + ' bytes, 0x200 to 0x' + localImage.end.toString(16) + '.';
   } catch (err) {
     $('hexInfo').textContent = err.message;
     say(err.message, true);
@@ -1094,21 +1486,22 @@ async function stkTransaction(writer, reader, packet, extra) {
   return rest.slice(0, -1);
 }
 
-async function flashFirmware() {
-  if (!parsedHex) return;
+async function flashImage(image, revAfterDemo) {
+  if (!image) return;
   board.flashing = true;
+  updateFlashButtons();
   clearInterval(board.pollTimer);
   $('flashProgress').value = 0;
   try {
     if (board.demo) {
       for (let pct = 0; pct <= 100; pct += 10) {
         $('flashProgress').value = pct;
-        $('flashStatus').textContent = 'Demo flash ' + pct + '% (' + parsedHex.size + ' bytes).';
+        $('flashStatus').textContent = 'Demo flash ' + pct + '% (' + image.size + ' bytes).';
         await new Promise((r) => setTimeout(r, 40));
       }
-      sim.rev = 'demo-flash';
+      sim.rev = revAfterDemo || 'demo-flash';
       showStatus(parseStatus(sim.formatV()));
-      say('Demo flash finished. The simulator now reports REV=demo-flash.');
+      say('Demo flash finished. The simulator now reports REV=' + sim.rev + '.');
       return;
     }
     if (!board.port) throw new Error('Connect to the board first.');
@@ -1132,10 +1525,10 @@ async function flashFirmware() {
     }
     if (!synced) throw new Error('Optiboot did not respond at 115200 baud. Install Optiboot once over UPDI; see software/INITIAL-PROGRAMMING.md.');
     await stkTransaction(writer, reader, SequencerCore.stkSimple(SequencerCore.STK.ENTER_PROGMODE));
-    const pages = Math.ceil(parsedHex.image.length / SequencerCore.PAGE_SIZE);
+    const pages = Math.ceil(image.image.length / SequencerCore.PAGE_SIZE);
     for (let page = 0; page < pages; page++) {
       const addr = SequencerCore.APP_START + page * SequencerCore.PAGE_SIZE;
-      const bytes = SequencerCore.pageAt(parsedHex.image, page * SequencerCore.PAGE_SIZE);
+      const bytes = SequencerCore.pageAt(image.image, page * SequencerCore.PAGE_SIZE);
       await stkTransaction(writer, reader, SequencerCore.stkLoadAddress(addr));
       await stkTransaction(writer, reader, SequencerCore.stkProgPage(bytes));
       $('flashProgress').value = Math.round(((page + 1) / pages) * 50);
@@ -1143,7 +1536,7 @@ async function flashFirmware() {
     }
     for (let page = 0; page < pages; page++) {
       const addr = SequencerCore.APP_START + page * SequencerCore.PAGE_SIZE;
-      const bytes = SequencerCore.pageAt(parsedHex.image, page * SequencerCore.PAGE_SIZE);
+      const bytes = SequencerCore.pageAt(image.image, page * SequencerCore.PAGE_SIZE);
       await stkTransaction(writer, reader, SequencerCore.stkLoadAddress(addr));
       const got = await stkTransaction(writer, reader, SequencerCore.stkReadPage(), SequencerCore.PAGE_SIZE);
       for (let i = 0; i < SequencerCore.PAGE_SIZE; i++) {
@@ -1169,10 +1562,14 @@ async function flashFirmware() {
     $('flashStatus').textContent = err.message;
   } finally {
     board.flashing = false;
+    updateFlashButtons();
     if (board.demo || board.connected) board.pollTimer = setInterval(poll, POLL_MS);
   }
 }
-$('flashBtn').addEventListener('click', flashFirmware);
+$('relList').addEventListener('mouseleave', onReleaseListLeave);
+$('checkNow').addEventListener('click', () => loadCatalog(true));
+$('flashSelected').addEventListener('click', () => flashSelected());
+$('flashBtn').addEventListener('click', () => flashImage(localImage));
 
 $('conn').addEventListener('click', connect);
 $('disc').addEventListener('click', disconnect);
@@ -1191,6 +1588,7 @@ for (const id of ['rtsEn', 'ctsEn', 'fsEn']) {
   $(id).addEventListener('change', renderLive);
 }
 setConnectedUi();
+loadCatalog(false);
 
 if (!('serial' in navigator)) {
   const banner = $('banner');

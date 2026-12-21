@@ -29,7 +29,7 @@ Use the launchers in `scripts/`. They take no arguments.
 
 The one-time Optiboot and fuse install is in `software/INITIAL-PROGRAMMING.md`.
 
-The setup page also works from GitHub Pages once Pages is enabled for the `docs/` folder.
+The setup page also works from GitHub Pages once Pages is enabled for the `docs/` folder. Released firmware is listed in `docs/firmware/manifest.json`. The page can download a release, check its SHA-256, and flash it. Pushing a `v*` tag updates that catalog and publishes a GitHub Release.
 
 ## License
 

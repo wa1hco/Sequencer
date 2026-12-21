@@ -37,5 +37,8 @@ jobs:
       - name: Browser flasher tests
         run: node tools/dev/test-flasher.mjs
 
+      - name: Firmware catalog self-test
+        run: tools/dev/publish-firmware-catalog --self-test
+
       - name: Doc lint
         run: tools/dev/lint-docs
