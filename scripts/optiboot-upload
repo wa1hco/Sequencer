@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Called by PlatformIO (env ATtiny1616_optiboot). Run scripts/upload-firmware instead.
+# Sends '!' at 57600 so the running firmware resets into Optiboot, then uploads.
+import os
+import sys
+import time
+import subprocess
+
+PORT = sys.argv[1]
+HEX = sys.argv[2]
+HOME = os.path.expanduser("~")
+CONF = os.path.join(
+    HOME,
+    ".platformio/packages/framework-arduino-megaavr-megatinycore/avrdude.conf",
+)
+AVRDUDE = "avrdude"
+bundled = os.path.join(HOME, ".platformio/packages/tool-avrdude/avrdude")
+if os.path.isfile(bundled) and os.access(bundled, os.X_OK):
+    AVRDUDE = bundled
+
+def enter_bootloader():
+    try:
+        import serial
+    except ImportError:
+        serial = None
+    if serial is not None:
+        try:
+            port = serial.Serial(PORT, 57600, timeout=1, dsrdtr=False, rtscts=False)
+            port.write(b"!")
+            port.flush()
+            port.close()
+            return
+        except Exception:
+            pass
+    try:
+        fd = os.open(PORT, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        os.write(fd, b"!")
+        os.close(fd)
+    except Exception:
+        pass
+
+enter_bootloader()
+time.sleep(0.5)
+
+print("Waiting for the bootloader. If nothing happens, unplug and replug USB.")
+for _ in range(60):
+    cmd = [
+        AVRDUDE, "-C", CONF, "-v", "-p", "attiny1616", "-c", "arduino",
+        "-D", "-P", PORT, "-b", "115200", "-U", "flash:w:%s:i" % HEX,
+    ]
+    if subprocess.call(cmd) == 0:
+        sys.exit(0)
+    time.sleep(1)
+
+print("Upload failed: the bootloader never answered.", file=sys.stderr)
+sys.exit(1)

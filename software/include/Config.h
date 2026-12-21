@@ -1,18 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #ifndef Config_h
 #define Config_h
 
-#include <Arduino.h>
+#include <stdint.h>
 
-// Configuration structure used for program and EEPROM
-struct sConfig_t {
-  struct sStep {            // Array of sequence step configs
-    uint8_t    RxPolarity;  // Rx state, "normal" state Open or Closed
-    uint8_t    Tx_msec;     // msec
-    uint8_t    Rx_msec;     // msec
-  } Step[4];                // sequencer has 3 steps
-  bool         RTSEnable;   // true enabled, false disabled
-  bool         CTSEnable;   // true enabled, false disabled
-  uint16_t     Timeout;     // sec, Tx timeout time of 0 means disabled
-  uint16_t     CRC16;       // check for valid configuration table
-}; 
+// OPEN/CLOSED pin levels for the GAQY212G2S SSRs: drive HIGH to close.
+#ifndef OPEN
+#define OPEN 0
+#endif
+#ifndef CLOSED
+#define CLOSED 1
+#endif
+
+#define CONFIG_MAGIC 0xA5
+#define CONFIG_VERSION 2
+
+#define FS_POLARITY_CLOSED_SAFE 0  // contact closed to ground is safe (pin LOW)
+#define FS_POLARITY_OPEN_SAFE 1    // contact open is safe (pin HIGH)
+
+#define FS_DEFAULT_GATE_STEP 4
+#define FS_DEFAULT_DEBOUNCE_MS 8
+#define FS_DEFAULT_TIMEOUT_MS 1000
+
+// One sequencer step. Packed so EEPROM layout is stable on AVR and host.
+struct __attribute__((packed)) sStep {
+  uint8_t RxPolarity;  // Rx state, OPEN or CLOSED
+  uint8_t Tx_msec;
+  uint8_t Rx_msec;
+};
+
+// Legacy EEPROM image written by firmware before the fail-safe fields.
+// No magic or version; validity is the CRC of the preceding bytes.
+struct __attribute__((packed)) sConfigLegacy_t {
+  sStep Step[4];
+  uint8_t RTSEnable;
+  uint8_t CTSEnable;
+  uint16_t Timeout;
+  uint16_t CRC16;
+};
+
+// Current working configuration and EEPROM image.
+struct __attribute__((packed)) sConfig_t {
+  uint8_t magic;
+  uint8_t version;
+  sStep Step[4];
+  uint8_t RTSEnable;
+  uint8_t CTSEnable;
+  uint16_t Timeout;       // seconds, 0 disables TX timeout
+  uint8_t fsEnable;       // 0 = disabled (legacy behaviour)
+  uint8_t fsPolarity;     // FS_POLARITY_*
+  uint8_t fsGateStep;     // TX step 1..4 that waits for the fail-safe contact
+  uint8_t fsDebounceMs;
+  uint16_t fsTimeoutMs;   // 0 = wait while keyed
+  uint16_t CRC16;
+};
+
 #endif

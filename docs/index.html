@@ -1,0 +1,498 @@
+<!doctype html>
+<!--
+  SPDX-License-Identifier: GPL-3.0-or-later
+  Sequencer setup page. Talks to the board over USB serial with the Web Serial
+  API (Chrome or Edge). No build step, nothing is loaded from the network.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sequencer setup</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.4 system-ui, sans-serif; max-width: 52rem; margin: 1.5rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; margin-bottom: 0.2rem; }
+  h2 { font-size: 1.05rem; margin: 1.1rem 0 0.3rem; }
+  p.sub { margin-top: 0; opacity: 0.75; }
+  fieldset { border: 1px solid #8886; border-radius: 6px; margin: 1rem 0; padding: 0.6rem 0.9rem 0.9rem; }
+  legend { padding: 0 0.4rem; font-weight: 600; }
+  button, select, input { font: inherit; padding: 0.35rem 0.7rem; }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; }
+  input[type=number] { width: 5.5rem; }
+  .row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin: 0.4rem 0; }
+  dl { display: grid; grid-template-columns: 11rem 1fr; gap: 0.2rem 0.6rem; margin: 0.4rem 0; }
+  dt { opacity: 0.7; }
+  dd { margin: 0; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 0.25rem 0.4rem; }
+  #banner { padding: 0.6rem 0.9rem; border-radius: 6px; background: #c332; border: 1px solid #c33; margin: 1rem 0; }
+  #message { min-height: 1.4em; margin: 0.4rem 0; }
+  .bad { color: #c33; }
+  .good { color: #3a3; }
+  .warn { color: #b60; }
+  #log { height: 12rem; overflow-y: auto; border: 1px solid #8886; border-radius: 6px; padding: 0.4rem 0.6rem;
+         font: 13px/1.35 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; }
+  #log .tx { color: #38c; }
+  #log .ok { color: #3a3; }
+  #log .bad { color: #c33; }
+  details { margin: 0.6rem 0; }
+  summary { cursor: pointer; font-weight: 600; }
+  .pill { display: inline-block; min-width: 4.5rem; padding: 0.1rem 0.45rem; border-radius: 999px; background: #8883; }
+  .pill.on { background: #3a34; }
+  .pill.bad { background: #c334; }
+</style>
+</head>
+<body>
+<h1>Sequencer setup</h1>
+<p class="sub">Configure the ATtiny1616 sequencer over USB. Chrome or Edge, 57600 baud.</p>
+<div id="banner" hidden></div>
+<div id="message" aria-live="polite"></div>
+
+<fieldset>
+  <legend>Board</legend>
+  <div class="row">
+    <button id="conn">Connect…</button>
+    <button id="disc" disabled>Disconnect</button>
+  </div>
+  <small>Plug the sequencer in by USB, press Connect, and pick the FTDI port. The board takes about a second to start.</small>
+  <dl>
+    <dt>Firmware</dt><dd id="vRev">not connected</dd>
+    <dt>Protocol</dt><dd id="vProto">not connected</dd>
+  </dl>
+  <div id="vVerdict"></div>
+</fieldset>
+
+<fieldset>
+  <legend>Live status</legend>
+  <div class="row">
+    <span>State <span class="pill" id="stState">–</span></span>
+    <span>KEY <span class="pill" id="stKey">–</span></span>
+    <span>RTS <span class="pill" id="stRts">–</span></span>
+    <span>CTS <span class="pill" id="stCts">–</span></span>
+    <span>Preamp contact <span class="pill" id="stFs">–</span></span>
+    <span>Fault <span class="pill" id="stFault">–</span></span>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>Step delays and polarity</legend>
+  <table>
+    <thead><tr><th>Step</th><th>TX delay (ms)</th><th>RX delay (ms)</th><th>RX contact</th></tr></thead>
+    <tbody id="steps"></tbody>
+  </table>
+  <div class="row">
+    <label><input type="checkbox" id="rtsEn"> RTS keying</label>
+    <label><input type="checkbox" id="ctsEn"> CTS ready</label>
+    <label>TX timeout <input type="number" id="timeout" min="0" max="255"> s (0 = off)</label>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>Tower preamp fail-safe</legend>
+  <div class="row"><label><input type="checkbox" id="fsEn"> Enable fail-safe gate on X6 (PB4)</label></div>
+  <div class="row">
+    <label>Safe when
+      <select id="fsPol">
+        <option value="0">closed to ground</option>
+        <option value="1">open</option>
+      </select>
+    </label>
+    <label>Gate TX step
+      <select id="fsGate">
+        <option>1</option><option>2</option><option>3</option><option selected>4</option>
+      </select>
+    </label>
+  </div>
+  <div class="row">
+    <label>Debounce <input type="number" id="fsDeb" min="0" max="255"> ms</label>
+    <label>Wait timeout <input type="number" id="fsTo" min="0" max="65535"> ms (0 = wait while keyed)</label>
+  </div>
+  <small>Leave this disabled unless a tower preamp fail-safe contact is wired through the surge-protected X6 interface.</small>
+</fieldset>
+
+<div class="row">
+  <button id="apply" disabled>Apply</button>
+  <button id="save" disabled>Save to EEPROM</button>
+</div>
+
+<details>
+  <summary>Advanced</summary>
+  <div class="row">
+    <button id="defaults" disabled>Factory defaults (Init)</button>
+    <button id="boot" disabled>Bootloader / Reset</button>
+  </div>
+  <div class="row">
+    <button id="exportBtn" disabled>Export JSON</button>
+    <label>Import JSON <input type="file" id="importFile" accept="application/json"></label>
+  </div>
+  <h2>Raw serial console</h2>
+  <div class="row">
+    <input type="text" id="rawCmd" placeholder="V" style="flex:1">
+    <button id="rawSend" disabled>Send</button>
+  </div>
+  <div id="log" aria-live="polite"></div>
+</details>
+
+<p><small>Source: <a href="https://github.com/wa1hco/Sequencer">wa1hco/Sequencer</a>. GPL-3.0-or-later.</small></p>
+
+<script>
+'use strict';
+
+const PAGE_VERSION = '1';
+const EXPECTED_PROTO = 1;
+const BAUD = 57600;
+const POLL_MS = 1000;
+
+const $ = (id) => document.getElementById(id);
+
+const board = {
+  port: null, reader: null, writer: null, connected: false,
+  pending: null, queue: Promise.resolve(), inFlight: 0, pollTimer: null,
+  status: null, proto: null, firstStatus: true,
+};
+
+function log(text, kind) {
+  const box = $('log');
+  const line = document.createElement('div');
+  line.className = kind || '';
+  line.textContent = text;
+  box.appendChild(line);
+  while (box.childNodes.length > 400) box.removeChild(box.firstChild);
+  box.scrollTop = box.scrollHeight;
+}
+
+function say(text, bad) {
+  const m = $('message');
+  m.textContent = text;
+  m.className = bad ? 'bad' : '';
+  log(text, bad ? 'bad' : '');
+}
+
+function parseStatus(text) {
+  const fields = {};
+  for (const part of text.split(' ').slice(1)) {
+    const eq = part.indexOf('=');
+    if (eq > 0) fields[part.slice(0, eq)] = part.slice(eq + 1);
+  }
+  return fields;
+}
+
+function onLine(text) {
+  const isOk = text.startsWith('OK ') || text === 'OK BOOT' || text === 'reset';
+  if (isOk || text.startsWith('ERR ')) {
+    if (isOk && text.startsWith('OK STATE=')) showStatus(parseStatus(text));
+    if (board.pending) {
+      clearTimeout(board.pending.timer);
+      const done = board.pending;
+      board.pending = null;
+      done.resolve(text);
+    }
+    return;
+  }
+  log(text, '');
+}
+
+async function readLoop() {
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    for (;;) {
+      const { value, done } = await board.reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let i;
+      while ((i = buffer.search(/[\r\n]/)) >= 0) {
+        const text = buffer.slice(0, i);
+        buffer = buffer.slice(i + 1);
+        if (text) onLine(text);
+      }
+    }
+  } catch (err) {
+    log('Serial read stopped: ' + err.message, 'bad');
+  }
+}
+
+function send(command, options) {
+  const opts = options || {};
+  const run = async () => {
+    if (!board.connected) throw new Error('not connected');
+    if (!opts.quiet) log('> ' + command, 'tx');
+    const reply = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        board.pending = null;
+        reject(new Error('no reply from the board'));
+      }, opts.timeout || 4000);
+      board.pending = { resolve, reject, timer };
+    });
+    reply.catch(() => {});
+    await board.writer.write(new TextEncoder().encode('\n' + command + '\n'));
+    const text = await reply;
+    if (!opts.quiet) log(text, text.startsWith('OK') ? 'ok' : 'bad');
+    if (text.startsWith('ERR')) throw new Error(text.slice(4));
+    return text;
+  };
+  board.inFlight++;
+  const result = board.queue.then(run, run);
+  board.queue = result.catch(() => {});
+  result.catch(() => {}).finally(() => { board.inFlight--; });
+  return result;
+}
+
+function pill(id, text, on, bad) {
+  const el = $(id);
+  el.textContent = text;
+  el.className = 'pill' + (bad ? ' bad' : on ? ' on' : '');
+}
+
+function showStatus(s) {
+  board.status = s;
+  board.proto = s.PROTO === undefined ? 0 : Number(s.PROTO);
+  pill('stState', s.STATE || '–', s.STATE === 'TX', s.STATE === 'WAIT_FS');
+  pill('stKey', s.KEY === '1' ? 'keyed' : 'open', s.KEY === '1');
+  pill('stRts', s.RTS === '1' ? 'up' : 'down', s.RTS === '1');
+  pill('stCts', s.CTS === '1' ? 'ready' : 'wait', s.CTS === '1');
+  pill('stFs', s.FSAFE === '1' ? 'safe' : 'unsafe', s.FSAFE === '1', s.FSEN === '1' && s.FSAFE !== '1');
+  pill('stFault', s.FAULT === '1' ? 'latched' : 'clear', false, s.FAULT === '1');
+
+  $('vRev').textContent = s.REV || '?';
+  $('vProto').textContent = s.PROTO ? ('protocol ' + s.PROTO) : 'unknown';
+  const verdict = $('vVerdict');
+  if (board.proto === EXPECTED_PROTO) {
+    verdict.textContent = 'Same protocol as the page.';
+    verdict.className = 'good';
+  } else {
+    verdict.textContent = 'Firmware protocol ' + board.proto + ', page expects ' + EXPECTED_PROTO + '. Reload or update firmware.';
+    verdict.className = 'bad';
+  }
+
+  if (board.firstStatus) {
+    board.firstStatus = false;
+    loadForm(s);
+  }
+}
+
+function loadForm(s) {
+  for (let i = 0; i < 4; i++) {
+    const parts = (s['S' + i] || '75,75,0').split(',');
+    $('tx' + i).value = parts[0];
+    $('rx' + i).value = parts[1];
+    $('pol' + i).value = parts[2] === '1' ? '1' : '0';
+  }
+  $('rtsEn').checked = s.RTSEN === '1';
+  $('ctsEn').checked = s.CTSEN === '1';
+  $('timeout').value = s.TO || '0';
+  $('fsEn').checked = s.FSEN === '1';
+  $('fsPol').value = s.FSPOL === '1' ? '1' : '0';
+  $('fsGate').value = s.FSGATE || '4';
+  $('fsDeb').value = s.FSDEB || '8';
+  $('fsTo').value = s.FSTO || '1000';
+}
+
+function currentConfig() {
+  const steps = [];
+  for (let i = 0; i < 4; i++) {
+    steps.push({
+      tx: Number($('tx' + i).value),
+      rx: Number($('rx' + i).value),
+      pol: Number($('pol' + i).value),
+    });
+  }
+  return {
+    steps,
+    rts: $('rtsEn').checked ? 1 : 0,
+    cts: $('ctsEn').checked ? 1 : 0,
+    timeout: Number($('timeout').value),
+    fsEnable: $('fsEn').checked ? 1 : 0,
+    fsPolarity: Number($('fsPol').value),
+    fsGate: Number($('fsGate').value),
+    fsDebounce: Number($('fsDeb').value),
+    fsTimeout: Number($('fsTo').value),
+  };
+}
+
+function setConnectedUi() {
+  $('conn').disabled = board.connected || !('serial' in navigator);
+  $('disc').disabled = !board.connected;
+  for (const id of ['apply', 'save', 'defaults', 'boot', 'exportBtn', 'rawSend']) {
+    $(id).disabled = !board.connected;
+  }
+}
+
+async function connect() {
+  try {
+    board.port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x0403 }] });
+  } catch (err) {
+    return;
+  }
+  try {
+    await board.port.open({ baudRate: BAUD });
+  } catch (err) {
+    say('Could not open the port: ' + err.message, true);
+    board.port = null;
+    return;
+  }
+  board.reader = board.port.readable.getReader();
+  board.writer = board.port.writable.getWriter();
+  board.connected = true;
+  board.firstStatus = true;
+  setConnectedUi();
+  readLoop();
+  say('Connected. Waiting for the board…');
+  let contact = false;
+  for (let attempt = 0; attempt < 8 && board.connected && !contact; attempt++) {
+    try {
+      await send('V', { quiet: true, timeout: 2000 });
+      contact = true;
+    } catch (err) { /* still starting */ }
+  }
+  if (!board.connected) return;
+  if (!contact) {
+    say('No reply from the board. Check that this is the sequencer firmware.', true);
+    return;
+  }
+  say('Board found.');
+  board.pollTimer = setInterval(poll, POLL_MS);
+}
+
+async function disconnect() {
+  if (!board.connected) return;
+  clearInterval(board.pollTimer);
+  board.connected = false;
+  try { await board.reader.cancel(); } catch (err) {}
+  try { board.reader.releaseLock(); } catch (err) {}
+  try { board.writer.releaseLock(); } catch (err) {}
+  try { await board.port.close(); } catch (err) {}
+  board.port = board.reader = board.writer = null;
+  board.status = null;
+  setConnectedUi();
+  $('vRev').textContent = 'not connected';
+  $('vProto').textContent = 'not connected';
+  $('vVerdict').textContent = '';
+  say('Disconnected.');
+}
+
+function poll() {
+  if (!board.connected || board.inFlight) return;
+  const state = board.status && board.status.STATE;
+  if (state && state !== 'RX' && state !== 'TX') return;
+  send('V', { quiet: true, timeout: 2000 }).catch(() => {});
+}
+
+async function apply() {
+  const c = currentConfig();
+  try {
+    for (let i = 0; i < 4; i++) {
+      await send('SET STEP ' + i + ' TX ' + c.steps[i].tx);
+      await send('SET STEP ' + i + ' RX ' + c.steps[i].rx);
+      await send('SET STEP ' + i + ' POL ' + (c.steps[i].pol ? 'CLOSED' : 'OPEN'));
+    }
+    await send('SET RTS ' + c.rts);
+    await send('SET CTS ' + c.cts);
+    await send('SET TIMEOUT ' + c.timeout);
+    await send('SET FS ENABLE ' + c.fsEnable);
+    await send('SET FS POL ' + c.fsPolarity);
+    await send('SET FS STEP ' + c.fsGate);
+    await send('SET FS DEB ' + c.fsDebounce);
+    await send('SET FS TO ' + c.fsTimeout);
+    say('Applied. Press Save to keep these settings at power-up.');
+  } catch (err) {
+    say('The board said: ' + err.message, true);
+  }
+}
+
+async function save() {
+  try {
+    await send('SAVE');
+    say('Saved to EEPROM.');
+  } catch (err) {
+    say('The board said: ' + err.message, true);
+  }
+}
+
+async function defaults() {
+  try {
+    const reply = await send('DEFAULTS');
+    board.firstStatus = true;
+    showStatus(parseStatus(reply));
+    say('Factory defaults restored and saved.');
+  } catch (err) {
+    say('The board said: ' + err.message, true);
+  }
+}
+
+async function boot() {
+  try {
+    await send('!');
+    say('Board reset.');
+  } catch (err) {
+    say('Reset sent. Reconnect if the port dropped.');
+  }
+}
+
+function exportJson() {
+  const blob = new Blob([JSON.stringify(currentConfig(), null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'sequencer-config.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+async function importJson(file) {
+  const text = await file.text();
+  const c = JSON.parse(text);
+  for (let i = 0; i < 4; i++) {
+    $('tx' + i).value = c.steps[i].tx;
+    $('rx' + i).value = c.steps[i].rx;
+    $('pol' + i).value = String(c.steps[i].pol ? 1 : 0);
+  }
+  $('rtsEn').checked = !!c.rts;
+  $('ctsEn').checked = !!c.cts;
+  $('timeout').value = c.timeout;
+  $('fsEn').checked = !!c.fsEnable;
+  $('fsPol').value = String(c.fsPolarity ? 1 : 0);
+  $('fsGate').value = String(c.fsGate || 4);
+  $('fsDeb').value = c.fsDebounce;
+  $('fsTo').value = c.fsTimeout;
+  say('JSON loaded into the form. Press Apply to send it.');
+}
+
+const tbody = $('steps');
+for (let i = 0; i < 4; i++) {
+  const tr = document.createElement('tr');
+  tr.innerHTML = '<td>' + (i + 1) + '</td>' +
+    '<td><input type="number" id="tx' + i + '" min="0" max="255" value="75"></td>' +
+    '<td><input type="number" id="rx' + i + '" min="0" max="255" value="75"></td>' +
+    '<td><select id="pol' + i + '"><option value="0">open</option><option value="1">closed</option></select></td>';
+  tbody.appendChild(tr);
+}
+
+$('conn').addEventListener('click', connect);
+$('disc').addEventListener('click', disconnect);
+$('apply').addEventListener('click', apply);
+$('save').addEventListener('click', save);
+$('defaults').addEventListener('click', defaults);
+$('boot').addEventListener('click', boot);
+$('exportBtn').addEventListener('click', exportJson);
+$('importFile').addEventListener('change', (e) => {
+  if (e.target.files[0]) importJson(e.target.files[0]).catch((err) => say(err.message, true));
+});
+$('rawSend').addEventListener('click', async () => {
+  try { await send($('rawCmd').value); } catch (err) { say(err.message, true); }
+});
+setConnectedUi();
+
+if (!('serial' in navigator)) {
+  const banner = $('banner');
+  banner.hidden = false;
+  banner.textContent = 'This browser cannot talk to a serial port. Open this page in Chrome or Edge. Firefox and Safari do not support Web Serial.';
+} else if (!window.isSecureContext) {
+  const banner = $('banner');
+  banner.hidden = false;
+  banner.textContent = 'Web Serial only works on an https:// page or a local file.';
+}
+</script>
+</body>
+</html>

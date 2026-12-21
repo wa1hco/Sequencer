@@ -1,0 +1,38 @@
+name: Firmware
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    name: firmware
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PlatformIO
+        run: pip install platformio
+
+      - name: Build firmware
+        working-directory: software
+        run: pio run
+
+      - name: Build Optiboot firmware
+        working-directory: software
+        run: pio run -e ATtiny1616_optiboot
+
+      - name: Check Optiboot firmware size
+        run: tools/dev/check-optiboot-size
+
+      - name: Host unit tests
+        run: tools/dev/run-host-tests
+
+      - name: Doc lint
+        run: tools/dev/lint-docs

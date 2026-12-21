@@ -1,0 +1,7 @@
+#!/bin/sh
+# Build the Optiboot-linked firmware and upload it over USB. Leave J2 on Comms.
+set -eu
+cd "$(dirname "$0")/../software"
+PIO="pio"
+command -v pio >/dev/null 2>&1 || PIO="$HOME/.platformio/penv/bin/pio"
+exec "$PIO" run -e ATtiny1616_optiboot --target upload

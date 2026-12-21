@@ -1,5 +1,11 @@
 # Sequencer notes
 
+## Setup page
+
+`docs/index.html` is the browser configuration page. Open it with
+`scripts/open-sequencer-ui` or `scripts/open-sequencer-ui.bat`, or from
+GitHub Pages after Pages is enabled for this folder. Use Chrome or Edge.
+
 ## Where the files came from
 
 | Old location | Now |
@@ -12,5 +18,4 @@ The old folders were moved, not deleted, to `~/projects/archive/legacy-sequencer
 
 ## Things to check
 
-- The uncommitted `platformio.ini` edit carried over from the software checkout removed the `lib_deps` lines (CRC, ATtiny_TimerInterrupt, serial-readline). Confirm the firmware still builds.
 - `hardware/fp-lib-table` lists a "Sequencer" library at `/home/jeff/KiCad/Sequencer.pretty`, a folder that does not exist on this PC. The footprint libraries actually used are relative to the project folder.

@@ -1,67 +1,83 @@
-// User Interface
-// Called from loop(), nothing else needs loop()
-// Sequencer function runs from interrupt
-// user enters a line of characters terminated by \r
-// build line character array
-// line contain command and variable number of parameters
-// Extract the command token, first token from line
-// Set next state based on command first character {s, k, r, c, t, d}
-// each command state processes next token or prompts and waits for more serial input
+// SPDX-License-Identifier: GPL-3.0-or-later
+// User Interface: miniterm commands plus the uppercase line protocol.
 
 #include "UserInterface.h"
 #include "HardwareConfig.h"
 #include "SoftwareConfig.h"
 #include "SequencerStateMachine.h"
+#include "Protocol.h"
+#include "ConfigStore.h"
 #include "Global.h"
 #include <SerialReadLine.h>
 #include <stdlib.h>
 #include <errno.h>
 #include <EEPROM.h>
-#include <CRC.h>
+#include <string.h>
+#include <ctype.h>
 
-#define LINELEN 40
-char Line[LINELEN + 1];   // Line of user text needs to be available to multiple functions
+#define LINELEN 80
+char Line[LINELEN + 1];
 
-// parse functions, return false on error, true on Config change
-bool StepCmd();             
+bool StepCmd();
 bool RTScmd();
 bool CTScmd();
 bool TimeoutCmd();
-bool InitCmd(char * Token);
-int Get_msec(char * Token); // Supports StepCmd, returns 0:255 msec or -1 for error
+bool FailSafeCmd();
+bool InitCmd(char *Token);
+int Get_msec(char *Token);
 
-// other commands
 bool BootCmd();
-void UpdateConfig();        // write Config when parse function true
+void UpdateConfig();
 void FlushLines();
-void PrintHelp();           // flush anything in the input buffer
+void PrintHelp();
+void PrintLiveStatus();
+void HandleProtocol(char *line);
+const char *FirmwareRev();
 
-#define OPEN   LOW    // map Digital pin to Sequencer contact closure 
-#define CLOSED HIGH
-#define MAX_TOKENS_PER_LINE 4
-static char * Tokens[MAX_TOKENS_PER_LINE];
+#define MAX_TOKENS_PER_LINE 6
+static char *Tokens[MAX_TOKENS_PER_LINE];
 static bool needCmdPrompt = true;
 
-void UserConfig() {
-  static char * Token;
-  uint8_t TokenCnt;
-  static bool isConfUpdate = false;
+const char *FirmwareRev() {
+#ifdef GIT_REV
+#if GIT_DIRTY
+  return GIT_REV "-dirty";
+#else
+  return GIT_REV;
+#endif
+#else
+  return "unknown";
+#endif
+}
 
-  // these variable get passed from state call to state call
-  static uint8_t StepIdx;  // step command index number, {0 to 3}
-  static char    StepArg;  // step command argument {Tx, Rx, Open, Closed}
-  static char    CmdChar;  // used for token processing
+static void EnterBootloader() {
+  Serial.println(F("reset"));
+  Serial.flush();
+  _PROTECTED_WRITE(RSTCTRL.SWRR, 1);
+}
+
+void UserConfig() {
+  static char *Token;
+  uint8_t TokenCnt;
+  static char CmdChar;
+
+  // Bare '!' restarts into Optiboot. The upload launcher sends this byte
+  // with no newline, so catch it before the line reader consumes it.
+  if (Serial.available() && Serial.peek() == '!') {
+    Serial.read();
+    EnterBootloader();
+    return;
+  }
 
   if (needCmdPrompt) {
     PrintConfig(Config);
     FlushLines();
     needCmdPrompt = false;
-    snprintf(Msg, 80, "%s", "Command list: Step, RTS, CTS, Timeout, Display, Init, Boot, Help");
-    Serial.println(Msg);
+    Serial.println(F("Command list: Step, RTS, CTS, Timeout, Failsafe, Display, Init, Boot, Help"));
   }
 
-  reader.poll();  // update the serial reader status
-  if(!reader.available()) { // wait for user to enter a line
+  reader.poll();
+  if (!reader.available()) {
     needCmdPrompt = false;
     return;
   }
@@ -72,283 +88,331 @@ void UserConfig() {
     return;
   }
   reader.read(Line);
-  if (strlen(Line) == 0) {
+  // serial-readline splits on \n; drop a leftover CR from CR LF terminals.
+  size_t n = strlen(Line);
+  while (n > 0 && (Line[n - 1] == '\r' || Line[n - 1] == ' ')) {
+    Line[--n] = 0;
+  }
+  if (n == 0) {
     return;
   }
 
-  // try to read all the tokens that might be on line
-  // no need to check for Token = NULL at this point
-  snprintf(Msg, 80, "User line '%s' len %d, ", Line, strlen(Line));
-  Serial.print(Msg);
-
-  Tokens[0] = strtok(Line, " "); // first Token is handled differently
-  for(TokenCnt = 1; TokenCnt < MAX_TOKENS_PER_LINE; TokenCnt++) {
-    Token = strtok(NULL, " ");
-    Tokens[TokenCnt] = Token;
-  } 
-
-  Serial.print("Tokens ");
-  for (TokenCnt = 0; TokenCnt < MAX_TOKENS_PER_LINE; TokenCnt++) {
-    Serial.print("'");
-    Serial.print(Tokens[TokenCnt]);
-    Serial.print("' ");
+  if (Line[0] == '!' && Line[1] == 0) {
+    EnterBootloader();
+    return;
   }
-  Serial.println();
 
-  Token = Tokens[0];  // first token on user cmd line
-  CmdChar = (char) tolower(Token[0]); // first char of first token
+  if (ProtocolIsCommand(Line)) {
+    HandleProtocol(Line);
+    return;
+  }
+
+  Tokens[0] = strtok(Line, " ");
+  for (TokenCnt = 1; TokenCnt < MAX_TOKENS_PER_LINE; TokenCnt++) {
+    Tokens[TokenCnt] = strtok(NULL, " ");
+  }
+
+  Token = Tokens[0];
+  CmdChar = (char)tolower(Token[0]);
   if (CmdChar == 's') {
     if (StepCmd()) UpdateConfig();
-  }
-  else if (CmdChar == 'r') {
+  } else if (CmdChar == 'r') {
     if (RTScmd()) UpdateConfig();
-  }
-  else if (CmdChar == 'c') {
+  } else if (CmdChar == 'c') {
     if (CTScmd()) UpdateConfig();
-  }
-  else if (CmdChar == 't') {
+  } else if (CmdChar == 't') {
     if (TimeoutCmd()) UpdateConfig();
-  }
-  else if (CmdChar == 'd') {
+  } else if (CmdChar == 'f') {
+    if (FailSafeCmd()) UpdateConfig();
+  } else if (CmdChar == 'd') {
     PrintConfig(Config);
-  }
-  else if (CmdChar == 'i') {
-    if (InitCmd(Tokens[0])) UpdateConfig;    // require whole token
-  }
-  else if (CmdChar == 'b') {
+    PrintLiveStatus();
+  } else if (CmdChar == 'i') {
+    if (InitCmd(Tokens[0])) UpdateConfig();
+  } else if (CmdChar == 'b') {
     BootCmd();
-  }
-  else if (CmdChar == 'h') {
+  } else if (CmdChar == 'h') {
     PrintHelp();
+  } else {
+    Serial.println(F("invalid command"));
   }
-  else {
-    snprintf(Msg, 80, "invalid command, Token '%s', hex %x %x %x, len %d", Token, Token[0], Token[1], Token[2], strlen(Token));
-    Serial.println(Msg);
-  }
-} // UserConfig() 
+}
 
-// called when line available starting with Tokens[0] is step command
-// Get StepIdx, StepArg, and msec if necessary
+void HandleProtocol(char *line) {
+  ProtocolResult result;
+  ProtocolHandle(line, Config, SequencerStatus(), FirmwareRev(), result);
+  if (result.action == PROTO_SAVE) {
+    PutConfig(0, Config);
+    ProtocolFormatStatus(Config, SequencerStatus(), FirmwareRev(), result.reply, sizeof(result.reply));
+    Serial.println(result.reply);
+    return;
+  }
+  if (result.action == PROTO_DEFAULTS) {
+    ConfigSetDefaults(Config);
+    PutConfig(0, Config);
+    SequencerSetOutputs();
+    ProtocolFormatStatus(Config, SequencerStatus(), FirmwareRev(), result.reply, sizeof(result.reply));
+    Serial.println(result.reply);
+    return;
+  }
+  if (result.action == PROTO_BOOT) {
+    Serial.println(F("OK BOOT"));
+    Serial.flush();
+    _PROTECTED_WRITE(RSTCTRL.SWRR, 1);
+    return;
+  }
+  if (result.reply[0]) {
+    Serial.println(result.reply);
+  }
+  if (result.action == PROTO_REPLY && strncmp(line, "SET ", 4) == 0 &&
+      strncmp(result.reply, "OK ", 3) == 0) {
+    SequencerSetOutputs();
+  }
+}
+
 bool StepCmd() {
-  char * endptr;
-  long lmsec;
+  char *endptr;
   int msec;
   uint8_t StepIdx;
-  char * Token;
+  char *Token;
 
   Token = Tokens[1];
   if (Token == NULL) {
-    Serial.println("Token NULL, incomplete command");
+    Serial.println(F("incomplete command"));
     return false;
   }
-  // get the step index from 0 to 3
   long lStepIdx = strtol(Token, &endptr, 10);
-  if (errno == ERANGE) {
-    Serial.println("GetStepIdx: strtol() ERANGE");
-    return false;
-  } 
-  if (endptr == Token) {
-    Serial.println("GetStepIdx: (endptr == Token), no conversion");
+  if (endptr == Token || *endptr != '\0' || lStepIdx < 0 || lStepIdx > 3) {
+    Serial.println(F("step: StepIdx out of range 0:3"));
     return false;
   }
-  if (*endptr != '\0') {
-    snprintf(Msg, 80, "GetStepIdx: Token %x, '%s', endptr %x, '%s', ", Token, endptr, endptr);
-    Serial.println(Msg);
-    return false;
-  } 
-  if ((lStepIdx < 0) | (lStepIdx > 3)) {
-    Serial.println("step: StepIdx out of range 0:3");
-    return false;
-  }
-  StepIdx = (uint8_t) lStepIdx;
+  StepIdx = (uint8_t)lStepIdx;
 
-  // get step argument
   Token = Tokens[2];
-  if (Token == NULL) { // if missing argument
-    Serial.println("step: missing step argument {r, t, o, c}");
+  if (Token == NULL) {
+    Serial.println(F("step: missing step argument {r, t, o, c}"));
     return false;
-  } 
-  char StepArg = (char) tolower(Token[0]);
+  }
+  char StepArg = (char)tolower(Token[0]);
   if (StepArg == 't') {
     msec = Get_msec(Tokens[3]);
-    if (msec < 0) {
-      return false;
-    } else {
-      Config.Step[StepIdx].Tx_msec = msec;
-      return true;
-    }    
+    if (msec < 0) return false;
+    Config.Step[StepIdx].Tx_msec = (uint8_t)msec;
+    return true;
   }
   if (StepArg == 'r') {
     msec = Get_msec(Tokens[3]);
-    if (msec < 0) {
-      return false;
-    } else {
-      Config.Step[StepIdx].Rx_msec = msec;
-      return true;
-    }
-  }  
+    if (msec < 0) return false;
+    Config.Step[StepIdx].Rx_msec = (uint8_t)msec;
+    return true;
+  }
   if (StepArg == 'o') {
     Config.Step[StepIdx].RxPolarity = OPEN;
     return true;
-  } 
+  }
   if (StepArg == 'c') {
     Config.Step[StepIdx].RxPolarity = CLOSED;
     return true;
-  } 
-  Serial.println("no valid argument");
-  return false; // no valid argument
-} // StepCmd()
+  }
+  Serial.println(F("no valid argument"));
+  return false;
+}
 
-// get msec Tx or Rx delay msec, 0 to 255
-int Get_msec(char * Token) {  
-  char * endptr;
+int Get_msec(char *Token) {
+  char *endptr;
   if (Token == NULL) {
-    Serial.println("msec: missing delay value ");
-    return -1;
-  } 
-  // Token available, check msec
-  long lmsec = strtol(Token, &endptr, 10); 
-  if (endptr == Token) {
-    Serial.print("msec: strtol(msec) failed");
-    return -1;
-  } 
-  if ((lmsec < 0) | (lmsec > 255)) {
-    Serial.println("msec: out of range");
+    Serial.println(F("msec: missing delay value"));
     return -1;
   }
-  return (int) lmsec;
-} // Get_msec()
+  long lmsec = strtol(Token, &endptr, 10);
+  if (endptr == Token || (lmsec < 0) || (lmsec > 255)) {
+    Serial.println(F("msec: out of range"));
+    return -1;
+  }
+  return (int)lmsec;
+}
 
-// wait for enable or disable
 bool RTScmd() {
-  char * Token = Tokens[1];
-  if (Token == NULL) {  // check mission command argument
-    Serial.println("rts: incomplete command");
+  char *Token = Tokens[1];
+  if (Token == NULL) {
+    Serial.println(F("rts: incomplete command"));
     return false;
-  } 
-  // Token not NULL
-  char ArgChar = (tolower(Token[0])); // on first character...
+  }
+  char ArgChar = (char)tolower(Token[0]);
   if (ArgChar == 'e') {
-    Config.RTSEnable = true;
+    Config.RTSEnable = 1;
     return true;
   }
   if (ArgChar == 'd') {
-    Config.RTSEnable = false;
+    Config.RTSEnable = 0;
     return true;
   }
-  return false; // didn't find 'd' or 'e' argument  
+  return false;
 }
 
 bool CTScmd() {
-  char * Token = Tokens[1];
-  if (Token == NULL) {  // check mission command argument
-    Serial.println("cts: incomplete command");
+  char *Token = Tokens[1];
+  if (Token == NULL) {
+    Serial.println(F("cts: incomplete command"));
     return false;
-  } 
-  // Token not NULL
-  char ArgChar = (tolower(Token[0]));  // on first character...
+  }
+  char ArgChar = (char)tolower(Token[0]);
   if (ArgChar == 'e') {
-    Config.CTSEnable = true;
+    Config.CTSEnable = 1;
     return true;
   }
   if (ArgChar == 'd') {
-    Config.CTSEnable = false;
+    Config.CTSEnable = 0;
     return true;
   }
-  return false;  
+  return false;
 }
 
 bool TimeoutCmd() {
-  char * endptr;
-  char * Token = Tokens[1];  // 
-  if (Token == NULL) { // no time value waiting
-    Serial.println("timeout: incomplete command");
-    return false;
-  } 
-  // token not NULL, check time value
-  unsigned long ulTimeout = strtoul(Token, &endptr, 10); // try to get timeout value
-  if (endptr == Token) {  // check if not interpreted
-    snprintf(Msg, 80, "UserInterface: user entry -%s- not an (unsigned long)", Token);
-    Serial.println(Msg);
-    return false;
-  } 
-  if (ulTimeout > 255) { // check if too large
-    snprintf(Msg, 80, "case timeout: specified time %lu > 255", ulTimeout);
-    Serial.println(Msg);
+  char *endptr;
+  char *Token = Tokens[1];
+  if (Token == NULL) {
+    Serial.println(F("timeout: incomplete command"));
     return false;
   }
-  Config.Timeout = (uint16_t) ulTimeout;
+  unsigned long ulTimeout = strtoul(Token, &endptr, 10);
+  if (endptr == Token || ulTimeout > 255) {
+    Serial.println(F("timeout: 0 to 255"));
+    return false;
+  }
+  Config.Timeout = (uint16_t)ulTimeout;
   needCmdPrompt = true;
   return true;
 }
 
-bool BootCmd() {
-  if (strcmp(Tokens[0], "Boot") == 0) { // require whole token
-    _PROTECTED_WRITE(RSTCTRL.SWRR,1); // magic boot command
-    Serial.println("reboot failed");
-    return false;
-  } else {
-    Serial.println("UserInterface: 'Boot' type full command, case sensitive");
+bool FailSafeCmd() {
+  char *Token = Tokens[1];
+  if (Token == NULL) {
+    Serial.println(F("failsafe: e|d|p|s|b|w"));
     return false;
   }
-}  
-
-// flush the user input, used at startup and after input error
-void FlushLines() {
-  while (reader.available()) {
-    char Line[reader.len()];
-    reader.read(Line);
-    snprintf(Msg, 80, "FlushLines: Line %s, Len %d", Line, strlen(Line));
-    Serial.println(Msg);
-  }
-} // FlushLines()
-
-// The user may have made changes to the config
-void UpdateConfig() {
-    Config.CRC16 = CalcCRC(Config);  // update CRC16
-    PutConfig(0, Config);  // write changed bytes of config to EEPROM
-    SequencerSetOutputs(); // update the output immediately
-    needCmdPrompt = true;
-} // UpdateConfig()
-
-bool InitCmd(char * Token) {
-  // initialize config from EEPROM
-  if (strcmp(Token, "Init")== 0) { // require whole token
-    Config = InitDefaultConfig();
+  char Arg = (char)tolower(Token[0]);
+  if (Arg == 'e') {
+    Config.fsEnable = 1;
     return true;
-  }  
-  Serial.print("UserInterface: 'Init' command entry error -");
-  Serial.print(Token);
-  Serial.println("-");
+  }
+  if (Arg == 'd') {
+    Config.fsEnable = 0;
+    return true;
+  }
+  if (Tokens[2] == NULL) {
+    Serial.println(F("failsafe: missing value"));
+    return false;
+  }
+  char *endptr;
+  unsigned long v = strtoul(Tokens[2], &endptr, 10);
+  if (Arg == 'p') {
+    char p = (char)tolower(Tokens[2][0]);
+    if (p == 'c' || v == 0) {
+      Config.fsPolarity = FS_POLARITY_CLOSED_SAFE;
+      return true;
+    }
+    if (p == 'o' || v == 1) {
+      Config.fsPolarity = FS_POLARITY_OPEN_SAFE;
+      return true;
+    }
+    Serial.println(F("failsafe polarity: c|o"));
+    return false;
+  }
+  if (endptr == Tokens[2]) {
+    Serial.println(F("failsafe: number expected"));
+    return false;
+  }
+  if (Arg == 's') {
+    if (v < 1 || v > 4) {
+      Serial.println(F("failsafe step: 1 to 4"));
+      return false;
+    }
+    Config.fsGateStep = (uint8_t)v;
+    return true;
+  }
+  if (Arg == 'b') {
+    if (v > 255) {
+      Serial.println(F("failsafe debounce: 0 to 255"));
+      return false;
+    }
+    Config.fsDebounceMs = (uint8_t)v;
+    return true;
+  }
+  if (Arg == 'w') {
+    if (v > 65535UL) {
+      Serial.println(F("failsafe wait: 0 to 65535"));
+      return false;
+    }
+    Config.fsTimeoutMs = (uint16_t)v;
+    return true;
+  }
+  Serial.println(F("failsafe: e|d|p|s|b|w"));
   return false;
 }
 
+bool BootCmd() {
+  if (strcmp(Tokens[0], "Boot") == 0) {
+    EnterBootloader();
+    Serial.println(F("reboot failed"));
+    return false;
+  }
+  Serial.println(F("'Boot' type full command, case sensitive"));
+  return false;
+}
+
+void FlushLines() {
+  while (reader.available()) {
+    char dump[LINELEN + 1];
+    if (reader.len() > LINELEN) {
+      char *tmp = Line;
+      reader.read(tmp);
+    } else {
+      reader.read(dump);
+    }
+  }
+}
+
+void UpdateConfig() {
+  ConfigSanitize(Config);
+  PutConfig(0, Config);
+  SequencerSetOutputs();
+  needCmdPrompt = true;
+}
+
+bool InitCmd(char *Token) {
+  if (strcmp(Token, "Init") == 0) {
+    Config = InitDefaultConfig();
+    return true;
+  }
+  Serial.println(F("'Init' command entry error"));
+  return false;
+}
+
+void PrintLiveStatus() {
+  const SeqStatus &st = SequencerStatus();
+  Serial.print(F("State "));
+  Serial.print(SeqStateName(st.state));
+  Serial.print(F(" KEY "));
+  Serial.print(st.keyed);
+  Serial.print(F(" RTS "));
+  Serial.print(st.rts);
+  Serial.print(F(" CTS "));
+  Serial.print(st.cts);
+  Serial.print(F(" FS pin "));
+  Serial.print(st.fsPinLow ? F("LOW") : F("HIGH"));
+  Serial.print(F(" safe "));
+  Serial.print(st.fsSafe);
+  Serial.print(F(" fault "));
+  Serial.println(st.fault);
+}
+
 void PrintHelp() {
-  Serial.println("This is help for the user interface.");
-  Serial.println("The user enters a line of command and parameters");
-  Serial.println("MCU echos after end of line");
-  Serial.println("Entry is case insensitive, with two exceptions, 'Init' and 'Boot'");
-  Serial.println("Commands and letter parameters check only the first letter, see examples");  
-  Serial.println("Configuration commands: s(tep), r(ts), c(ts), t(imeout)"); 
-  Serial.println("  step {Step number 0 to 3} {T(x) delay, R(x) delay, O(pen) on rx, C(losed) on rx}");
-  Serial.println("  rts {e(nable), d(isable)}, USB serial request to send");
-  Serial.println("  cts {e(nable), d(isable)}, USB serial clear to send");
-  Serial.println("  timeout 0 to 255 seconds, sets Tx timeout, 0 means disable");
-  Serial.println("Information commands: d(isplay), h(elp), 'Boot', 'Init'");
-  Serial.println("  display, print current configuration");
-  Serial.println("  help, print this text");
-  Serial.println("Control commands: 'Boot', 'Init'");
-  Serial.println("  Boot, spelled out case sensitive, simulates power cycle");
-  Serial.println("  Init, spelled out case sensitive, initialize config to defaults");
-  Serial.println("Changes are automatically written to EEPROM");
-  Serial.println("Command examples...");
-  Serial.println("  's 0 t 100' step 0 tx delay 100 msec");
-  Serial.println("  'step 0 tx 100' step 0 tx delay 100 msec, long form");
-  Serial.println("  's 3 o, step 3 Open on Rx");
-  Serial.println("  'r e', RTS enable");
-  Serial.println("  't 120', tx timeout 120 seconds");
-  Serial.println("  't 0', tx timeout disabled");
-  Serial.println("  'd', display configuration");
-  Serial.println("  'Init', case sensitive, spelled out, initialize to programmed defaults");
-  Serial.println("  'Boot', case Sensitive, spelled out, reboot using software reset");
-} // PrintHelp
+  Serial.println(F("Commands: s(tep), r(ts), c(ts), t(imeout), f(ailsafe), d(isplay), h(elp)"));
+  Serial.println(F("  step {0-3} {T(x) delay, R(x) delay, O(pen) on rx, C(losed) on rx}"));
+  Serial.println(F("  rts/cts {e(nable), d(isable)}; timeout 0-255 sec, 0=off"));
+  Serial.println(F("  failsafe e|d; f p c|o; f s 1-4; f b msec; f w msec (0=wait while keyed)"));
+  Serial.println(F("  display; Init; Boot; ! resets into Optiboot"));
+  Serial.println(F("  protocol: V, SET ..., SAVE, DEFAULTS, BOOT, !"));
+  Serial.println(F("Changes from the miniterm are written to EEPROM"));
+}

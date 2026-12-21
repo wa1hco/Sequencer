@@ -25,6 +25,7 @@ fp-info-cache
 
 # PlatformIO
 software/.pio
+software/output.map
 software/.vscode/.browse.c_cpp.db*
 software/.vscode/c_cpp_properties.json
 software/.vscode/launch.json

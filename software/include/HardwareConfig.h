@@ -46,6 +46,7 @@
 #define XTRA4PIN  PIN_PA7   // MCU  5,    JP2 4
 #define XTRA5PIN  PIN_PB5   // MCU  6,    JP2 5
 #define XTRA6PIN  PIN_PB4   // MCU  7,    JP2 6
+#define FSPIN     XTRA6PIN  // J4 pin 8, X6, tower preamp fail-safe input
 
 // isKey input hardware connection
 // Optoisolator has LED that drives NPN transistor 
