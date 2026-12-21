@@ -68,6 +68,7 @@ void UserConfig() {
 
   if (reader.len() > LINELEN) {
     FlushLines();
+    needCmdPrompt = true;
     return;
   }
   reader.read(Line);
@@ -247,11 +248,11 @@ bool CTScmd() {
   // Token not NULL
   char ArgChar = (tolower(Token[0]));  // on first character...
   if (ArgChar == 'e') {
-    Config.RTSEnable = true;
+    Config.CTSEnable = true;
     return true;
   }
   if (ArgChar == 'd') {
-    Config.RTSEnable = false;
+    Config.CTSEnable = false;
     return true;
   }
   return false;  
@@ -278,6 +279,7 @@ bool TimeoutCmd() {
   }
   Config.Timeout = (uint16_t) ulTimeout;
   needCmdPrompt = true;
+  return true;
 }
 
 bool BootCmd() {
@@ -323,22 +325,23 @@ bool InitCmd(char * Token) {
 
 void PrintHelp() {
   Serial.println("This is help for the user interface.");
-  Serial.println("The user enters command and parameters, MCU echos after end of line");
-  Serial.println("Input is one line at a time");
-  Serial.println("Entry is case insensitive, with two exceptions");
-  Serial.println("Commands and alpha arguments check only the first letter, see examples");  
-  Serial.println("Top level configuration commands: S(tep), R(TS), C(TS), T(imeout)"); 
-  Serial.println("  Step {Step number 0 to 3} {T(x) delay, R(x) delay, O(pen) on rx, C(losed) on rx}");
-  Serial.println("  RTS {E(nable), D(isable)}");
-  Serial.println("  CTS {E(nable), D(isable)}");
-  Serial.println("  Timeout 0 to 255 seconds, Tx timeout, 0 means disable");
-  Serial.println("Top level Info commands: D(isplay), Boot, Init, H(elp)");
-  Serial.println("  Display, print working configuration");
-  Serial.println("  Init, spelled out, initialize configuration to programmed defaults");
-  Serial.println("  Boot, spelled out, simulates power cycle");
-  Serial.println("  Help, print this text");
+  Serial.println("The user enters a line of command and parameters");
+  Serial.println("MCU echos after end of line");
+  Serial.println("Entry is case insensitive, with two exceptions, 'Init' and 'Boot'");
+  Serial.println("Commands and letter parameters check only the first letter, see examples");  
+  Serial.println("Configuration commands: s(tep), r(ts), c(ts), t(imeout)"); 
+  Serial.println("  step {Step number 0 to 3} {T(x) delay, R(x) delay, O(pen) on rx, C(losed) on rx}");
+  Serial.println("  rts {e(nable), d(isable)}, USB serial request to send");
+  Serial.println("  cts {e(nable), d(isable)}, USB serial clear to send");
+  Serial.println("  timeout 0 to 255 seconds, sets Tx timeout, 0 means disable");
+  Serial.println("Information commands: d(isplay), h(elp), 'Boot', 'Init'");
+  Serial.println("  display, print current configuration");
+  Serial.println("  help, print this text");
+  Serial.println("Control commands: 'Boot', 'Init'");
+  Serial.println("  Boot, spelled out case sensitive, simulates power cycle");
+  Serial.println("  Init, spelled out case sensitive, initialize config to defaults");
   Serial.println("Changes are automatically written to EEPROM");
-  Serial.println("Examples...");
+  Serial.println("Command examples...");
   Serial.println("  's 0 t 100' step 0 tx delay 100 msec");
   Serial.println("  'step 0 tx 100' step 0 tx delay 100 msec, long form");
   Serial.println("  's 3 o, step 3 Open on Rx");
